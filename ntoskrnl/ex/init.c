@@ -409,6 +409,90 @@ ExpInitNls(IN PLOADER_PARAMETER_BLOCK LoaderBlock)
     Status = NtClose(Handle);
 }
 
+/**
+ * @brief
+ * Retrieves the current NT product suite from the registry and map it into
+ * VER_SUITE_* flags combination for storage into the global ExSuiteMask.
+ *
+ * @return  The flags combination.
+ *
+ * @see
+ * https://www.geoffchappell.com/studies/windows/km/ntoskrnl/api/ex/exinit/productsuite.htm
+ **/
+CODE_SEG("INIT")
+static ULONG
+NTAPI
+ExpGetSuiteMask(VOID)
+{
+    const struct
+    {
+        PCWSTR Name;
+        ULONG Mask;
+    } SuiteToMaskMap[] =
+    {
+        {L"Small Business",             VER_SUITE_SMALLBUSINESS},
+        {L"Enterprise",                 VER_SUITE_ENTERPRISE},
+        {L"BackOffice",                 VER_SUITE_BACKOFFICE},
+        {L"CommunicationServer",        VER_SUITE_COMMUNICATIONS},
+        {L"Terminal Server",            VER_SUITE_TERMINAL},
+        {L"Small Business(Restricted)", VER_SUITE_SMALLBUSINESS_RESTRICTED},
+        {L"EmbeddedNT",                 VER_SUITE_EMBEDDEDNT},
+        {L"DataCenter",                 VER_SUITE_DATACENTER},
+        /* 0x100: VER_SUITE_SINGLEUSERTS */
+        {L"Personal",                   VER_SUITE_PERSONAL},
+        {L"Blade",                      VER_SUITE_BLADE},
+        {L"Embedded(Restricted)",       VER_SUITE_EMBEDDED_RESTRICTED},
+        {L"Security Appliance",         VER_SUITE_SECURITY_APPLIANCE},
+        {L"Storage Server",             VER_SUITE_STORAGE_SERVER},
+        {L"Compute Server",             VER_SUITE_COMPUTE_SERVER},
+        {L"WH Server",                  VER_SUITE_WH_SERVER},
+        {L"PhoneNT",                    0x10000},
+        /* 0x20000: VER_SUITE_MULTIUSERTS */
+    };
+
+    PCWSTR Name, BufferEnd;
+    ULONG SuiteMask = 0;
+
+    /* Make sure the buffer is a valid multi-string within the given length */
+    if (CmSuiteBufferType != REG_MULTI_SZ)
+        return SuiteMask;
+    if ((CmSuiteBufferLength == MAXULONG) ||
+        ((CmSuiteBufferLength < 2 * sizeof(WCHAR)) ||
+         (CmSuiteBufferLength > sizeof(CmSuiteBuffer) - sizeof(WCHAR))) ||
+        (CmSuiteBuffer[CmSuiteBufferLength / sizeof(WCHAR) - 2] != UNICODE_NULL) ||
+        (CmSuiteBuffer[CmSuiteBufferLength / sizeof(WCHAR) - 1] != UNICODE_NULL))
+    {
+        DPRINT1("Invalid SuiteBuffer\n");
+        return SuiteMask;
+    }
+
+    /* Loop through all the specified product suites, try matching
+     * each in the map and set the corresponding mask */
+    BufferEnd = CmSuiteBuffer + CmSuiteBufferLength;
+    for (Name = CmSuiteBuffer; (Name < BufferEnd) && *Name; Name += wcslen(Name) + 1)
+    {
+        ULONG i;
+        for (i = 0; i < RTL_NUMBER_OF(SuiteToMaskMap); ++i)
+        {
+            if (wcscmp(Name, SuiteToMaskMap[i].Name) == 0)
+                SuiteMask |= SuiteToMaskMap[i].Mask;
+        }
+    }
+
+    /* Update the Terminal Server flag depending on its enabled state */
+    if (CmTsEnabled)
+        SuiteMask |= VER_SUITE_TERMINAL;
+    else
+        SuiteMask &= ~VER_SUITE_TERMINAL;
+
+    /* Set the VER_SUITE_SINGLEUSERTS flag if Terminal Server
+     * is configured for single-user mode */
+    if (/*(SuiteMask & VER_SUITE_TERMINAL) &&*/ CmTsEnabled && (CmTsAppCompat == 0))
+        SuiteMask |= VER_SUITE_SINGLEUSERTS;
+
+    return SuiteMask;
+}
+
 CODE_SEG("INIT")
 VOID
 NTAPI
@@ -678,8 +762,9 @@ ExpInitSystemPhase0(VOID)
     ExInitializeResourceLite(&ExpFirmwareTableResource);
     ExInitializeResourceLite(&ExpTimeRefreshLock);
 
-    /* Set the suite mask to maximum and return */
-    ExSuiteMask = 0xFFFFFFFF;
+    /* Set the global suite mask */
+    ExSuiteMask = ExpGetSuiteMask();
+    SharedUserData->SuiteMask = ExSuiteMask;
     return TRUE;
 }
 
