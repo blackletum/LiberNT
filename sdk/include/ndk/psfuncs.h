@@ -56,6 +56,28 @@ PsGetProcessWin32Process(
 );
 
 NTKERNELAPI
+PEJOB
+NTAPI
+PsGetProcessJob(
+    _In_ PEPROCESS Process
+);
+
+NTKERNELAPI
+ULONG
+NTAPI
+PsGetJobUIRestrictionsClass(
+    _In_ PEJOB Job
+);
+
+NTKERNELAPI
+VOID
+NTAPI
+PsSetJobUIRestrictionsClass(
+    _In_ PEJOB Job,
+    _In_ ULONG UIRestrictionsClass
+);
+
+NTKERNELAPI
 NTSTATUS
 NTAPI
 PsSetProcessWin32Process(
@@ -416,6 +438,29 @@ NtCreateThread(
     _In_ BOOLEAN CreateSuspended
 );
 
+#define PROCESS_GET_NEXT_FLAGS_PREVIOUS_PROCESS 0x00000001
+
+NTSYSCALLAPI
+NTSTATUS
+NTAPI
+NtGetNextProcess(
+    _In_opt_ HANDLE ProcessHandle,
+    _In_ ACCESS_MASK DesiredAccess,
+    _In_ ULONG HandleAttributes,
+    _In_ ULONG Flags,
+    _Out_ PHANDLE NewProcessHandle);
+
+NTSYSCALLAPI
+NTSTATUS
+NTAPI
+NtGetNextThread(
+    _In_ HANDLE ProcessHandle,
+    _In_opt_ HANDLE ThreadHandle,
+    _In_ ACCESS_MASK DesiredAccess,
+    _In_ ULONG HandleAttributes,
+    _In_opt_ _Reserved_ ULONG Flags,
+    _Out_ PHANDLE NewThreadHandle);
+
 #ifndef NTOS_MODE_USER
 FORCEINLINE struct _TEB * NtCurrentTeb(VOID)
 {
@@ -427,7 +472,8 @@ FORCEINLINE struct _TEB * NtCurrentTeb(VOID)
     // return (struct _TEB *)KeGetPcr()->Used_Self;
     return (struct _TEB *)(ULONG_PTR)_MoveFromCoprocessor(CP15_TPIDRURW);
 #elif defined (_M_ARM64)
-    return (struct _TEB *)__getReg(18);
+    /* x18 is the PCR here, the context switch keeps its NtTib.Self on the TEB */
+    return (struct _TEB *)__readx18qword(FIELD_OFFSET(NT_TIB, Self));
 // #elif defined(_M_PPC)
 //     return (struct _TEB *)_read_teb_dword(0x18);
 #else

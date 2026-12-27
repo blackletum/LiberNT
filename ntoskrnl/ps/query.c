@@ -1271,12 +1271,44 @@ NtQueryInformationProcess(
                                                NULL);
             if (!NT_SUCCESS(Status)) break;
 
-#ifdef _WIN64
+#if defined(_WIN64) && defined(BUILD_WOW64_ENABLED)
             /* Make sure the process isn't dying */
             if (ExAcquireRundownProtection(&Process->RundownProtect))
             {
+                /* FIXME: A two-part hack: delay setting Process->Wow64Process,
+                   so 64-bit NTDLL can use IO to init stuff. */
+                if (IS_WOW64_PROCESS_INITIALIZING(Process))
+                {
+                    PsChargeProcessNonPagedPoolQuota(Process, sizeof(WOW64_PROCESS));
+                    Process->Wow64Process = ExAllocatePoolWithTag(NonPagedPool, sizeof(WOW64_PROCESS), TAG_PS_WOW64);
+                    if (!Process->Wow64Process)
+                    {
+                        PsReturnProcessNonPagedPoolQuota(Process, sizeof(WOW64_PROCESS));
+
+                        Status = STATUS_NO_MEMORY;
+                        Process->Wow64Process = UlongToPtr(1);
+                    }
+                    else
+                    {
+                        Process->Wow64Process->Wow64 = (PVOID)((ULONG_PTR)(Process->Peb) + ROUND_TO_PAGES(sizeof(PEB)));
+                    }
+                }
+
                 /* Get the WOW64 process structure */
-                Wow64 = (ULONG_PTR)Process->Wow64Process;
+                if (Process->Wow64Process == NULL)
+                {
+                    Wow64 = 0;
+                }
+                /* FIXME */
+                else if (IS_WOW64_PROCESS_INITIALIZING(Process))
+                {
+                    Wow64 = TRUE;
+                }
+                else
+                {
+                    Wow64 = (ULONG_PTR)Process->Wow64Process->Wow64;
+                }
+
                 /* Release the lock */
                 ExReleaseRundownProtection(&Process->RundownProtect);
             }
@@ -2991,9 +3023,9 @@ NtQueryInformationThread(
     _Out_opt_ PULONG ReturnLength)
 {
     PETHREAD Thread;
+    PEPROCESS Process;
     KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
     NTSTATUS Status;
-    ULONG Access;
     ULONG Length = 0;
 
     PAGED_CODE();
@@ -3017,9 +3049,6 @@ NtQueryInformationThread(
         return Status;
     }
 
-    /* Check what class this is */
-    Access = THREAD_QUERY_INFORMATION;
-
     /* Check what kind of information class this is */
     switch (ThreadInformationClass)
     {
@@ -3040,7 +3069,7 @@ NtQueryInformationThread(
 
             /* Reference the thread */
             Status = ObReferenceObjectByHandle(ThreadHandle,
-                                               Access,
+                                               THREAD_QUERY_LIMITED_INFORMATION,
                                                PsThreadType,
                                                PreviousMode,
                                                (PVOID*)&Thread,
@@ -3087,7 +3116,7 @@ NtQueryInformationThread(
 
             /* Reference the thread */
             Status = ObReferenceObjectByHandle(ThreadHandle,
-                                               Access,
+                                               THREAD_QUERY_LIMITED_INFORMATION,
                                                PsThreadType,
                                                PreviousMode,
                                                (PVOID*)&Thread,
@@ -3138,7 +3167,7 @@ NtQueryInformationThread(
 
             /* Reference the thread */
             Status = ObReferenceObjectByHandle(ThreadHandle,
-                                               Access,
+                                               THREAD_QUERY_INFORMATION,
                                                PsThreadType,
                                                PreviousMode,
                                                (PVOID*)&Thread,
@@ -3177,7 +3206,7 @@ NtQueryInformationThread(
 
             /* Reference the thread */
             Status = ObReferenceObjectByHandle(ThreadHandle,
-                                               Access,
+                                               THREAD_QUERY_INFORMATION,
                                                PsThreadType,
                                                PreviousMode,
                                                (PVOID*)&Thread,
@@ -3214,25 +3243,15 @@ NtQueryInformationThread(
                 break;
             }
 
-            /* Reference the thread */
-            Status = ObReferenceObjectByHandle(ThreadHandle,
-                                               Access,
-                                               PsThreadType,
-                                               PreviousMode,
-                                               (PVOID*)&Thread,
-                                               NULL);
-            if (!NT_SUCCESS(Status))
-                break;
+            /* This info class always refers to the current thread! */
+            Thread = PsGetCurrentThread();
+            Process = PsGetThreadProcess(Thread);
 
             /* Protect write with SEH */
             _SEH2_TRY
             {
                 /* Return whether or not we are the last thread */
-                *(PULONG)ThreadInformation = ((Thread->ThreadsProcess->
-                                               ThreadListHead.Flink->Flink ==
-                                               &Thread->ThreadsProcess->
-                                               ThreadListHead) ?
-                                              TRUE : FALSE);
+                *(PULONG)ThreadInformation = Process->ActiveThreads == 1;
             }
             _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
             {
@@ -3241,8 +3260,6 @@ NtQueryInformationThread(
             }
             _SEH2_END;
 
-            /* Dereference the thread */
-            ObDereferenceObject(Thread);
             break;
         }
 
@@ -3261,7 +3278,7 @@ NtQueryInformationThread(
 
             /* Reference the thread */
             Status = ObReferenceObjectByHandle(ThreadHandle,
-                                               Access,
+                                               THREAD_QUERY_INFORMATION,
                                                PsThreadType,
                                                PreviousMode,
                                                (PVOID*)&Thread,
@@ -3299,7 +3316,7 @@ NtQueryInformationThread(
 #if defined(_X86_)
             /* Reference the thread */
             Status = ObReferenceObjectByHandle(ThreadHandle,
-                                               Access,
+                                               THREAD_QUERY_INFORMATION,
                                                PsThreadType,
                                                PreviousMode,
                                                (PVOID*)&Thread,
@@ -3335,7 +3352,7 @@ NtQueryInformationThread(
 
             /* Reference the thread */
             Status = ObReferenceObjectByHandle(ThreadHandle,
-                                               Access,
+                                               THREAD_QUERY_LIMITED_INFORMATION,
                                                PsThreadType,
                                                PreviousMode,
                                                (PVOID*)&Thread,
@@ -3358,7 +3375,7 @@ NtQueryInformationThread(
             break;
         }
 
-#if (NTDDI_VERSION >= NTDDI_VISTA)
+#if (NTDDI_VERSION >= NTDDI_VISTA) || defined(__REACTOS__)
         case ThreadHideFromDebugger:
         {
             /* Set the return length */
@@ -3372,7 +3389,7 @@ NtQueryInformationThread(
 
             /* Reference the thread */
             Status = ObReferenceObjectByHandle(ThreadHandle,
-                                               Access,
+                                               THREAD_QUERY_INFORMATION,
                                                PsThreadType,
                                                PreviousMode,
                                                (PVOID*)&Thread,
@@ -3411,7 +3428,7 @@ NtQueryInformationThread(
 
             /* Reference the thread */
             Status = ObReferenceObjectByHandle(ThreadHandle,
-                                               Access,
+                                               THREAD_QUERY_INFORMATION,
                                                PsThreadType,
                                                PreviousMode,
                                                (PVOID*)&Thread,
@@ -3449,7 +3466,7 @@ NtQueryInformationThread(
 
             /* Reference the thread */
             Status = ObReferenceObjectByHandle(ThreadHandle,
-                                               Access,
+                                               THREAD_QUERY_LIMITED_INFORMATION,
                                                PsThreadType,
                                                PreviousMode,
                                                (PVOID*)&Thread,
@@ -3481,8 +3498,7 @@ NtQueryInformationThread(
 
             /* Reference the thread */
             Status = ObReferenceObjectByHandle(ThreadHandle,
-            // FIXME: Use THREAD_QUERY_LIMITED_INFORMATION when implemented
-                                               THREAD_QUERY_INFORMATION,
+                                               THREAD_QUERY_LIMITED_INFORMATION,
                                                PsThreadType,
                                                PreviousMode,
                                                (PVOID*)&Thread,

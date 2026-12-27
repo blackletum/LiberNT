@@ -643,6 +643,11 @@ SpiGetUserPref(DWORD dwMask, PVOID pvParam, FLONG fl)
     return SpiGetInt(pvParam, &iValue, fl);
 }
 
+HBITMAP
+IntStretchWallpaper(
+    _In_ PWND pwndDesktop,
+    _In_ HBITMAP hBitmap);
+
 static
 UINT_PTR
 SpiSetWallpaper(PVOID pvParam, FLONG fl)
@@ -703,7 +708,7 @@ SpiSetWallpaper(PVOID pvParam, FLONG fl)
         ustr.Length = 0;
         if (!W32kDosPathNameToNtPathName(gspv.awcWallpaper, &ustr))
         {
-            ERR("RtlDosPathNameToNtPathName_U failed\n");
+            ERR("W32kDosPathNameToNtPathName failed\n");
             return 0;
         }
 
@@ -762,7 +767,7 @@ SpiSetWallpaper(PVOID pvParam, FLONG fl)
         /* Remove wallpaper */
         gspv.cxWallpaper = 0;
         gspv.cyWallpaper = 0;
-        hbmp = 0;
+        hbmp = NULL;
     }
 
     /* Take care of the old wallpaper, if any */
@@ -775,7 +780,16 @@ SpiSetWallpaper(PVOID pvParam, FLONG fl)
     }
 
     /* Set the new wallpaper */
-    gspv.hbmWallpaper = hbmp;
+    if (gspv.WallpaperMode == wmStretch ||
+        gspv.WallpaperMode == wmFit ||
+        gspv.WallpaperMode == wmFill)
+    {
+        gspv.hbmWallpaper = IntStretchWallpaper(UserGetDesktopWindow(), hbmp);
+    }
+    else
+    {
+        gspv.hbmWallpaper = hbmp;
+    }
 
     NtUserRedrawWindow(UserGetShellWindow(), NULL, NULL, RDW_INVALIDATE | RDW_ERASE);
 
@@ -855,7 +869,11 @@ SpiGetSet(UINT uiAction, UINT uiParam, PVOID pvParam, FLONG fl)
             return SpiGetInt(pvParam, &gspv.dwKbdSpeed, fl);
 
         case SPI_SETKEYBOARDSPEED:
-            return SpiSetInt(&gspv.dwKbdSpeed, uiParam, KEY_KBD, VAL_KBDSPD, fl);
+            if (!SpiSetInt(&gspv.dwKbdSpeed, uiParam, KEY_KBD, VAL_KBDSPD, fl))
+                return 0;
+            InterlockedOr(&gKeyboardFlags, KBD_UPDATE_TYPEMATIC);
+            KeSetEvent(gKeyboardUpdatesEvent, IO_NO_INCREMENT, FALSE);
+            return (UINT_PTR)KEY_KBD;
 
         case SPI_LANGDRIVER:
             ERR("SPI_LANGDRIVER is unimplemented\n");
@@ -894,7 +912,11 @@ SpiGetSet(UINT uiAction, UINT uiParam, PVOID pvParam, FLONG fl)
             return SpiGetInt(pvParam, &gspv.iKbdDelay, fl);
 
         case SPI_SETKEYBOARDDELAY:
-            return SpiSetInt(&gspv.iKbdDelay, uiParam, KEY_KBD, VAL_KBDDELAY, fl);
+            if (!SpiSetInt(&gspv.iKbdDelay, uiParam, KEY_KBD, VAL_KBDDELAY, fl))
+                return 0;
+            InterlockedOr(&gKeyboardFlags, KBD_UPDATE_TYPEMATIC);
+            KeSetEvent(gKeyboardUpdatesEvent, IO_NO_INCREMENT, FALSE);
+            return (UINT_PTR)KEY_KBD;
 
         case SPI_ICONHORIZONTALSPACING:
             if (pvParam)
@@ -1442,7 +1464,7 @@ SpiGetSet(UINT uiAction, UINT uiParam, PVOID pvParam, FLONG fl)
             return SpiSetInt(&gspv.iPwrOffTimeout, uiParam, KEY_DESKTOP, L"PowerOffTimeOut", fl);
 
         case SPI_GETLOWPOWERACTIVE:
-            return SpiGetInt(pvParam, &gspv.iPwrOffTimeout, fl);
+            return SpiGetInt(pvParam, &gspv.bLowPwrActive, fl);
 
         case SPI_GETPOWEROFFACTIVE:
             return SpiGetInt(pvParam, &gspv.bPwrOffActive, fl);

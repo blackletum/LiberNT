@@ -8,6 +8,7 @@ list(APPEND SOURCE
     CreateProcess.c
     DefaultActCtx.c
     DeviceIoControl.c
+    DnsHostnameToComputerName.c
     dosdev.c
     EnumSystemCodePages.c
     FindActCtxSectionStringW.c
@@ -27,6 +28,7 @@ list(APPEND SOURCE
     interlck.c
     IsDBCSLeadByteEx.c
     JapaneseCalendar.c
+    JobObject.c
     LCMapString.c
     LoadLibraryExW.c
     LocaleNameToLCID.c
@@ -37,15 +39,19 @@ list(APPEND SOURCE
     Pipes.c
     PrivMoveFileIdentityW.c
     QueueUserAPC.c
+    ReadFile.c
     SetComputerNameExW.c
     SetConsoleWindowInfo.c
     SetCurrentDirectory.c
+    SetSearchPathMode.c
     SetUnhandledExceptionFilter.c
     SystemFirmware.c
     TerminateProcess.c
     TunnelCache.c
     UEFIFirmware.c
-    WideCharToMultiByte.c)
+    WideCharToMultiByte.c
+    WriteFile.c
+)
 
 list(APPEND PCH_SKIP_SOURCE
     testlist.c)

@@ -88,6 +88,11 @@ public:
         return (int)SendMessage(LVM_GETCOLUMNWIDTH, iCol);
     }
 
+    BOOL SetColumnWidth(int iCol, int width)
+    {
+        return (BOOL)SendMessage(LVM_SETCOLUMNWIDTH, iCol, width);
+    }
+
     HIMAGELIST SetImageList(HIMAGELIST himl, int iImageList)
     {
         return (HIMAGELIST)SendMessage(LVM_SETIMAGELIST, iImageList, reinterpret_cast<LPARAM>(himl));
@@ -364,6 +369,11 @@ public: // Button list management methods
         return SendMessageW(TB_CHECKBUTTON, cmdId, MAKELPARAM(bCheck, 0));
     }
 
+    DWORD HideButton(int cmdId, BOOL bHide)
+    {
+        return SendMessageW(TB_HIDEBUTTON, cmdId, MAKELPARAM(bHide, 0));
+    }
+
 public: // Layout management methods
     DWORD GetButtonSize()
     {
@@ -480,12 +490,17 @@ class CTreeView :
     public CWindow
 {
 public:
-    HWND Create(HWND hwndParent)
+    HWND Create(HWND hwndParent, DWORD dwStyles = 0)
     {
+        if (!dwStyles)
+        {
+            dwStyles = WS_CHILD | WS_VISIBLE | TVS_HASLINES | TVS_SHOWSELALWAYS;
+        }
+
         m_hWnd = CreateWindowExW(WS_EX_CLIENTEDGE,
             WC_TREEVIEWW,
             L"",
-            WS_CHILD | WS_VISIBLE | TVS_HASLINES | TVS_SHOWSELALWAYS,
+            dwStyles,
             0, 28, 200, 350,
             hwndParent,
             NULL,

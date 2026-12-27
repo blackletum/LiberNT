@@ -31,7 +31,7 @@ typedef struct _LOCALE_ENTRY
 } LOCALE_ENTRY;
 
 // This table is sorted alphabetically to allow binary search
-static const LOCALE_ENTRY RtlpLocaleTable[] =
+const LOCALE_ENTRY RtlpLocaleTable[] =
 {
     { "",               0x0007F }, // LOCALE_INVARIANT
     { "af",             0x00036 },
@@ -505,68 +505,44 @@ static const LOCALE_ENTRY RtlpLocaleTable[] =
 // This table will be sorted by LCID at runtime
 static USHORT RtlpLocaleIndexTable[_ARRAYSIZE(RtlpLocaleTable)];
 
-typedef struct _SORT_ENTRY
-{
-    LCID Lcid;
-    USHORT Index;
-} SORT_ENTRY, *PSORT_ENTRY;
+// From wine locale.c
+extern void locale_init(void);
 
-// Callback function for qsort to sort the SORT_ENTRY table by LCID
-static int __cdecl LcidSortEntryCompare(const void* a, const void* b)
-{
-    PSORT_ENTRY SortEntryA = (PSORT_ENTRY)a;
-    PSORT_ENTRY SortEntryB = (PSORT_ENTRY)b;
-    return SortEntryA->Lcid - SortEntryB->Lcid;
-}
-
-//
-// Creates a temporary table, that maps the LCIDs to the index in the
-// alphabetical table. This table is then sorted by LCID and the indices
-// are used to create the final table.
-//
+/**
+ * @brief
+ * Initializes the locale index table, that maps the LCIDs to their
+ * indexes in the alphabetical table, and is sorted by LCID.
+ **/
 NTSTATUS
 NTAPI
 RtlpInitializeLocaleTable(VOID)
 {
-    PSORT_ENTRY SortTable;
-    SIZE_T SortTableSize;
-
     NtQueryDefaultLocale(TRUE, &RtlpUserDefaultLcid);
     NtQueryDefaultLocale(FALSE, &RtlpSystemDefaultLcid);
 
-    SortTableSize = sizeof(SortTable[0]) * ARRAYSIZE(RtlpLocaleTable);
-    SortTable = RtlAllocateHeap(RtlGetProcessHeap(), 0, SortTableSize);
-    if (SortTable == NULL)
-    {
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
-
-    /* Copy the LCIDs and the index */
     for (USHORT i = 0; i < ARRAYSIZE(RtlpLocaleTable); i++)
     {
-        SortTable[i].Lcid = RtlpLocaleTable[i].Lcid;
-        SortTable[i].Index = i;
+        LCID Lcid = RtlpLocaleTable[i].Lcid;
+        USHORT j = i;
+
+        while ((j > 0) && (RtlpLocaleTable[RtlpLocaleIndexTable[j - 1]].Lcid > Lcid))
+        {
+            RtlpLocaleIndexTable[j] = RtlpLocaleIndexTable[j - 1];
+            j--;
+        }
+
+        RtlpLocaleIndexTable[j] = i;
     }
 
-    /* Sort the table by LCID */
-    qsort(SortTable,
-          ARRAYSIZE(RtlpLocaleTable),
-          sizeof(SortTable[0]),
-          LcidSortEntryCompare);
-
-    /* Copy the sorted indices to the global table */
-    for (USHORT i = 0; i < ARRAYSIZE(RtlpLocaleTable); i++)
+    if (RtlpGetMode() == UserMode)
     {
-        RtlpLocaleIndexTable[i] = SortTable[i].Index;
+        locale_init();
     }
-
-    RtlFreeHeap(RtlGetProcessHeap(), 0, SortTable);
 
     return STATUS_SUCCESS;
 }
 
 _Must_inspect_result_
-static
 ULONG
 FindIndexByLcid(
     _In_ LCID Lcid)
@@ -687,7 +663,6 @@ FindIndexByLocaleName(
 }
 
 _Must_inspect_result_
-static
 BOOLEAN
 CopyAsciizToUnicodeString(
     _Inout_ PUNICODE_STRING UnicodeString,
@@ -728,82 +703,6 @@ IsNeutralLocale(
     }
 
     return FALSE;
-}
-
-NTSTATUS
-NTAPI
-RtlLcidToLocaleName(
-    _In_ LCID Lcid,
-    _Inout_ PUNICODE_STRING LocaleName,
-    _In_ ULONG Flags,
-    _In_ BOOLEAN AllocateDestinationString)
-{
-    ULONG LocaleIndex;
-
-    /* Check for invalid flags */
-    if (Flags & ~0x2)
-    {
-        DPRINT1("RtlLcidToLocaleName: Invalid flags: 0x%lx\n", Flags);
-        return STATUS_INVALID_PARAMETER_3;
-    }
-
-    /* Check if the LocaleName buffer is valid */
-    if ((LocaleName == NULL) || (LocaleName->Buffer == NULL))
-    {
-        DPRINT1("RtlLcidToLocaleName: Invalid buffer\n");
-        return STATUS_INVALID_PARAMETER_2;
-    }
-
-    /* Validate LCID */
-    if (Lcid & ~NLS_VALID_LOCALE_MASK)
-    {
-        DPRINT1("RtlLcidToLocaleName: Invalid LCID: 0x%lx\n", Lcid);
-        return STATUS_INVALID_PARAMETER_1;
-    }
-
-    /* Check if neutral locales were requested */
-    if ((Flags & RTL_LOCALE_ALLOW_NEUTRAL_NAMES) == 0)
-    {
-        /* Check if this is a neutral locale */
-        if (IsNeutralLocale(Lcid))
-        {
-            DPRINT("RtlLcidToLocaleName: Neutral LCID: 0x%lx\n", Lcid);
-            return STATUS_INVALID_PARAMETER_1;
-        }
-    }
-
-    /* Handle special LCIDs */
-    switch (Lcid)
-    {
-        case LOCALE_USER_DEFAULT:
-            Lcid = RtlpUserDefaultLcid;
-            break;
-
-        case LOCALE_SYSTEM_DEFAULT:
-        case LOCALE_CUSTOM_DEFAULT:
-            Lcid = RtlpSystemDefaultLcid;
-            break;
-
-        case LOCALE_CUSTOM_UI_DEFAULT:
-            return STATUS_UNSUCCESSFUL;
-    }
-
-    /* Try to find the locale by LCID */
-    LocaleIndex = FindIndexByLcid(Lcid);
-    if (LocaleIndex == MAXULONG)
-    {
-        DPRINT("RtlLcidToLocaleName: LCID 0x%lx not found\n", Lcid);
-        return STATUS_INVALID_PARAMETER_1;
-    }
-
-    /* Copy the locale name to the buffer */
-    if (!CopyAsciizToUnicodeString(LocaleName, RtlpLocaleTable[LocaleIndex].Locale))
-    {
-        DPRINT("RtlLcidToLocaleName: Buffer too small\n");
-        return STATUS_BUFFER_TOO_SMALL;
-    }
-
-    return STATUS_SUCCESS;
 }
 
 _Must_inspect_result_
@@ -866,23 +765,6 @@ RtlpLocaleNameToLcidInternal(
     return STATUS_SUCCESS;
 }
 
-
-NTSTATUS
-NTAPI
-RtlLocaleNameToLcid(
-    _In_ PCWSTR LocaleName,
-    _Out_ PLCID Lcid,
-    _In_ ULONG Flags)
-{
-    UNICODE_STRING LocaleNameString;
-
-    /* Convert the string to a UNICODE_STRING */
-    RtlInitUnicodeString(&LocaleNameString, LocaleName);
-
-    /* Forward to internal function */
-    return RtlpLocaleNameToLcidInternal(&LocaleNameString, Lcid, Flags);
-}
-
 _Success_(return != FALSE)
 BOOLEAN
 NTAPI
@@ -927,16 +809,6 @@ RtlCultureNameToLCID(
         return FALSE;
     }
 
-    return TRUE;
-}
-
-BOOLEAN
-NTAPI
-RtlIsValidLocaleName(
-    _In_ LPCWSTR LocaleName,
-    _In_ ULONG Flags)
-{
-    UNIMPLEMENTED;
     return TRUE;
 }
 

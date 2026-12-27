@@ -1,4 +1,7 @@
 
+# Version is set individually for rtl / rtl_vista
+remove_definitions(-D_WIN32_WINNT=0x502)
+
 add_definitions(
     -D_NTOSKRNL_
     -DNO_RTL_INLINES
@@ -14,14 +17,17 @@ if (CMAKE_C_COMPILER_ID STREQUAL "GNU" OR CMAKE_C_COMPILER_ID STREQUAL "Clang")
 endif()
 
 list(APPEND RTL_WINE_SOURCE
-    actctx.c
+    wine/actctx.c
+    wine/locale.c
+    wine/threadpool.c
     timerqueue.c
-    threadpool.c
 )
 list(APPEND RTL_WINE_SOURCE_VISTA
-    threadpool.c
+    product.c
+    wine/threadpool.c
+    wine/locale.c
 )
-set_source_files_properties(threadpool.c PROPERTIES COMPILE_DEFINITIONS __WINESRC__)
+set_source_files_properties(wine/threadpool.c PROPERTIES COMPILE_DEFINITIONS __WINESRC__)
 
 if(MSVC)
     # Silence warning C4267: 'initializing': conversion from 'size_t' to 'const int', possible loss of data
@@ -49,6 +55,7 @@ list(APPEND SOURCE
     env.c
     error.c
     exception.c
+    fls.c
     generictable.c
     handle.c
     heap.c
@@ -60,6 +67,7 @@ list(APPEND SOURCE
     largeint.c
     locale.c
     luid.c
+    memres.c
     memstream.c
     message.c
     network.c
@@ -69,6 +77,7 @@ list(APPEND SOURCE
     prefix.c
     priv.c
     process.c
+    processor.c
     propvar.c
     random.c
     rangelist.c
@@ -129,21 +138,29 @@ endif()
 
 add_asm_files(rtl_asm ${ASM_SOURCE})
 add_library(rtl ${SOURCE} ${rtl_asm})
+target_compile_definitions(rtl PRIVATE _WIN32_WINNT=0x502)
 target_link_libraries(rtl PRIVATE pseh)
 add_pch(rtl rtl.h SOURCE)
 add_dependencies(rtl psdk asm)
 
+add_asm_files(rtl_vista_asm ntuserdisp.s)
 list(APPEND SOURCE_VISTA
+    ${rtl_vista_asm}
     ${RTL_WINE_SOURCE_VISTA}
     condvar.c
     locale.c
+    name.c
+    ntuserpfn.c
+    processor.c
     runonce.c
+    slist.c
     srw.c
-    threadpool.c
-    unicode_vista.c
-    utf8.c)
+    timezone.c
+    waitaddress.c
+    wow64.c)
 
 add_library(rtl_vista ${SOURCE_VISTA})
+target_compile_definitions(rtl_vista PRIVATE _WIN32_WINNT=0x600)
 add_pch(rtl_vista rtl_vista.h SOURCE_VISTA)
 add_dependencies(rtl_vista psdk)
 target_link_libraries(rtl_vista PRIVATE pseh)

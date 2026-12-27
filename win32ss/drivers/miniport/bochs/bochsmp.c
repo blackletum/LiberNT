@@ -45,9 +45,8 @@ BochsFreeResources(
     }
 }
 
-CODE_SEG("PAGE")
-static VOID
-BochsWriteDispI(
+FORCEINLINE VOID
+BochsWriteDispIUnlocked(
     _In_ PBOCHS_DEVICE_EXTENSION DeviceExtension,
     _In_ ULONG Index,
     _In_ USHORT Value)
@@ -63,9 +62,8 @@ BochsWriteDispI(
     }
 }
 
-CODE_SEG("PAGE")
-static USHORT
-BochsReadDispI(
+FORCEINLINE USHORT
+BochsReadDispIUnlocked(
     _In_ PBOCHS_DEVICE_EXTENSION DeviceExtension,
     _In_ ULONG Index)
 {
@@ -81,14 +79,51 @@ BochsReadDispI(
 }
 
 CODE_SEG("PAGE")
+static VOID
+BochsWriteDispI(
+    _In_ PBOCHS_DEVICE_EXTENSION DeviceExtension,
+    _In_ ULONG Index,
+    _In_ USHORT Value)
+{
+    UCHAR OldIrql;
+
+    VideoPortAcquireSpinLock(DeviceExtension, DeviceExtension->DispiLock, &OldIrql);
+    BochsWriteDispIUnlocked(DeviceExtension, Index, Value);
+    VideoPortReleaseSpinLock(DeviceExtension, DeviceExtension->DispiLock, OldIrql);
+}
+
+CODE_SEG("PAGE")
+static USHORT
+BochsReadDispI(
+    _In_ PBOCHS_DEVICE_EXTENSION DeviceExtension,
+    _In_ ULONG Index)
+{
+    USHORT Value;
+    UCHAR OldIrql;
+
+    VideoPortAcquireSpinLock(DeviceExtension, DeviceExtension->DispiLock, &OldIrql);
+    Value = BochsReadDispIUnlocked(DeviceExtension, Index);
+    VideoPortReleaseSpinLock(DeviceExtension, DeviceExtension->DispiLock, OldIrql);
+
+    return Value;
+}
+
+CODE_SEG("PAGE")
 static BOOLEAN
 BochsWriteDispIAndCheck(
     _In_ PBOCHS_DEVICE_EXTENSION DeviceExtension,
     _In_ ULONG Index,
     _In_ USHORT Value)
 {
-    BochsWriteDispI(DeviceExtension, Index, Value);
-    return BochsReadDispI(DeviceExtension, Index) == Value;
+    USHORT Read;
+    UCHAR OldIrql;
+
+    VideoPortAcquireSpinLock(DeviceExtension, DeviceExtension->DispiLock, &OldIrql);
+    BochsWriteDispIUnlocked(DeviceExtension, Index, Value);
+    Read = BochsReadDispIUnlocked(DeviceExtension, Index);
+    VideoPortReleaseSpinLock(DeviceExtension, DeviceExtension->DispiLock, OldIrql);
+
+    return Read == Value;
 }
 
 CODE_SEG("PAGE")
@@ -239,7 +274,7 @@ BochsMapVideoMemory(
 {
     VP_STATUS Status;
     PHYSICAL_ADDRESS VideoMemory;
-    ULONG MemSpace = VIDEO_MEMORY_SPACE_MEMORY;
+    ULONG MemSpace = VIDEO_MEMORY_SPACE_MEMORY | VIDEO_MEMORY_SPACE_P6CACHE;
 
     VideoDebugPrint((Info, "Bochs: BochsMapVideoMemory Entry\n"));
 
@@ -248,6 +283,12 @@ BochsMapVideoMemory(
     MapInformation->VideoRamLength = 4 *
         DeviceExtension->AvailableModeInfo[DeviceExtension->CurrentMode].XResolution *
         DeviceExtension->AvailableModeInfo[DeviceExtension->CurrentMode].YResolution;
+    if (MapInformation->VideoRamLength > DeviceExtension->FrameBuffer.RangeLength)
+    {
+        VideoDebugPrint((Error, "BochsMapVideoMemory - Requested memory range too big\n"));
+        StatusBlock->Status = ERROR_NOT_ENOUGH_MEMORY;
+        return FALSE;
+    }
 
     Status = VideoPortMapMemory(DeviceExtension,
                                 VideoMemory,
@@ -369,6 +410,7 @@ BochsSetCurrentMode(
     if (!Ret)
     {
         VideoDebugPrint((Error, "Bochs: failed to change mode\n"));
+        StatusBlock->Status = ERROR_INVALID_PARAMETER;
         return FALSE;
     }
 
@@ -397,7 +439,7 @@ BochsQueryCurrentMode(
 {
     PBOCHS_SIZE AvailableModeInfo;
 
-    if (DeviceExtension->CurrentMode > DeviceExtension->AvailableModeCount)
+    if (DeviceExtension->CurrentMode >= DeviceExtension->AvailableModeCount)
     {
         StatusBlock->Status = ERROR_INVALID_PARAMETER;
         return FALSE;
@@ -451,6 +493,7 @@ BochsFindAdapter(
 {
     PBOCHS_DEVICE_EXTENSION DeviceExtension = HwDeviceExtension;
     VIDEO_ACCESS_RANGE AccessRanges[2] = {0};
+    VP_STATUS Status;
 
     if (ConfigInfo->Length < sizeof(*ConfigInfo))
         return ERROR_INVALID_PARAMETER;
@@ -501,6 +544,16 @@ BochsFindAdapter(
         VideoDebugPrint((Error, "Bochs: failed to map dispi interface\n"));
         return ERROR_DEV_NOT_EXIST;
     }
+
+    /* Spinlock */
+    Status = VideoPortCreateSpinLock(DeviceExtension, &DeviceExtension->DispiLock);
+    if (Status != NO_ERROR)
+    {
+        VideoPortFreeDeviceBase(DeviceExtension, DeviceExtension->IoPorts.Mapped);
+        DeviceExtension->IoPorts.Mapped = NULL;
+        return Status;
+    }
+
     VideoDebugPrint((Info, "Bochs: address 0x%x mapped to 0x%p\n",
                      DeviceExtension->IoPorts.RangeStart.LowPart,
                      DeviceExtension->IoPorts.Mapped));
@@ -710,7 +763,7 @@ BochsGetVideoChildDescriptor(
 
     VideoDebugPrint((Info, "Bochs: BochsGetVideoChildDescriptor Entry\n"));
 
-    if (ChildEnumInfo->Size < sizeof(*VideoChildType))
+    if (ChildEnumInfo->Size < sizeof(*ChildEnumInfo))
         return VIDEO_ENUM_NO_MORE_DEVICES;
 
     if (ChildEnumInfo->ChildIndex == 0)
@@ -733,12 +786,16 @@ BochsGetVideoChildDescriptor(
     *VideoChildType = Monitor;
 
     if (pChildDescriptor &&
-        ChildEnumInfo->ChildDescriptorSize >= VBE_EDID_SIZE &&
-        !DeviceExtension->IoPorts.RangeInIoSpace)
+        ChildEnumInfo->ChildDescriptorSize >= VBE_EDID_SIZE)
     {
-        memcpy(pChildDescriptor,
-               DeviceExtension->IoPorts.Mapped,
-               VBE_EDID_SIZE);
+        if (DeviceExtension->IoPorts.RangeInIoSpace)
+            VideoPortReadPortBufferUchar(DeviceExtension->IoPorts.Mapped,
+                                         pChildDescriptor,
+                                         VBE_EDID_SIZE);
+        else
+            VideoPortReadRegisterBufferUchar(DeviceExtension->IoPorts.Mapped,
+                                             pChildDescriptor,
+                                             VBE_EDID_SIZE);
     }
 
     VideoDebugPrint((Info, "Bochs: BochsGetVideoChildDescriptor Exit Uid:%d\n", ChildEnumInfo->ChildIndex));

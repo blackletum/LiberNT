@@ -155,6 +155,7 @@ extern "C" {
 #define FOF_WANTNUKEWARNING        0x4000  /* during delete operation, warn if delete instead
                                               of recycling (even if FOF_NOCONFIRMATION) */
 #define FOF_NORECURSEREPARSE       0x8000  /* don't do recursion into reparse points */
+#define FOF_NO_UI                  (FOF_SILENT | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_NOCONFIRMMKDIR)
 
 #define PO_DELETE 19
 #define PO_RENAME 20
@@ -414,11 +415,6 @@ typedef struct _SHNAMEMAPPINGW {
  * Links
  */
 
-#define SHGNLI_PIDL        0x01
-#define SHGNLI_PREFIXNAME  0x02
-#define SHGNLI_NOUNIQUE    0x04
-#define SHGNLI_NOLNK       0x08
-
 LPWSTR * WINAPI CommandLineToArgvW(_In_ LPCWSTR, _Out_ int*);
 void WINAPI DragAcceptFiles(_In_ HWND, _In_ BOOL);
 void WINAPI DragFinish(_In_ HDROP);
@@ -572,6 +568,14 @@ ShellExecuteW(
 
 BOOL WINAPI ShellExecuteExA(_Inout_ LPSHELLEXECUTEINFOA);
 BOOL WINAPI ShellExecuteExW(_Inout_ LPSHELLEXECUTEINFOW);
+
+HRESULT WINAPI
+SHEvaluateSystemCommandTemplate(
+    _In_ PCWSTR pszCmdTemplate,
+    _Outptr_ PWSTR *ppszApplication,
+    _Outptr_opt_ PWSTR *ppszCommandLine,
+    _Outptr_opt_ PWSTR *ppszParameters);
+
 int WINAPI SHFileOperationA(_Inout_ LPSHFILEOPSTRUCTA);
 int WINAPI SHFileOperationW(_Inout_ LPSHFILEOPSTRUCTW);
 void WINAPI SHFreeNameMappings(_In_opt_ HANDLE);
@@ -593,6 +597,13 @@ SHGetFileInfoW(
   _Inout_updates_bytes_opt_(cbFileInfo) SHFILEINFOW *psfi,
   UINT cbFileInfo,
   UINT uFlags);
+
+#define SHGNLI_PIDL        0x01
+#define SHGNLI_PREFIXNAME  0x02
+#define SHGNLI_NOUNIQUE    0x04
+#define SHGNLI_NOLNK       0x08
+#define SHGNLI_NOLOCNAME   0x10 // WinVista+
+#define SHGNLI_USEURLEXT   0x20 // Win7+
 
 _Success_(return != 0)
 BOOL
@@ -865,6 +876,22 @@ typedef enum SHSTOCKICONID
   /* Missing: 141 - 174 */
   SIID_MAX_ICONS = 175
 } SHSTOCKICONID;
+
+typedef enum
+{
+  QUNS_NOT_PRESENT = 1,
+  QUNS_BUSY = 2,
+  QUNS_RUNNING_D3D_FULL_SCREEN = 3,
+  QUNS_PRESENTATION_MODE = 4,
+  QUNS_ACCEPTS_NOTIFICATIONS = 5,
+  QUNS_QUIET_TIME = 6,
+  QUNS_APP = 7
+} QUERY_USER_NOTIFICATION_STATE;
+
+HRESULT
+WINAPI
+SHQueryUserNotificationState(
+  _Out_ QUERY_USER_NOTIFICATION_STATE *pquns);
 
 #endif /* (NTDDI_VERSION >= NTDDI_VISTA) */
 

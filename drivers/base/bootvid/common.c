@@ -38,37 +38,106 @@ const RGBQUAD VidpDefaultPalette[BV_MAX_COLORS] =
 
 /* PRIVATE FUNCTIONS **********************************************************/
 
+/**
+ * @brief
+ * Blits an uncompressed 4-bpp bitmap on the screen.
+ * (NOTE: 1-bpp monochrome bitmaps are currently unsupported.)
+ *
+ * @param[in]   Left
+ * @param[in]   Top
+ * Left and Top pixel positions where the bitmap is blitted.
+ *
+ * @param[in]   Width
+ * @param[in]   Height
+ * The pixel dimensions of the bitmap.
+ *
+ * @param[in]   pScanLine0
+ * Points to the start of the *first* scanline (index 0) of the bitmap data,
+ * i.e. to the top-left pixel.
+ *
+ * The bitmap can be stored in two orientations in memory, specified
+ * by the sign of the @p lStride parameter.
+ *
+ * - In top-down orientation (lStride >= 0), the scanline 0 starts at the
+ *   beginning of the bitmap data and coincides with the top-left pixel,
+ *   while the bitmap data ends at:
+ *      pScanLine0 + Height * lStride
+ *   (or more conservatively, at:
+ *      pScanLine0 + (Height - 1) * lStride + (Width * BitsPerPixel + 7) / 8
+ *    when the padding of the last scanline is ignored).
+ *
+ * - In bottom-up orientation (lStride < 0), the scanline 0, pointing to the
+ *   top-left pixel, is at the end of the bitmap data, while the beginning
+ *   of the bitmap data coincides instead with the bottom-left pixel.
+ *   In this case, the bitmap data ends at:
+ *      pScanLine0 - lStride == pScanLine0 + abs(lStride)
+ *   (or more conservatively, at:
+ *      pScanLine0 + (Width * BitsPerPixel + 7) / 8
+ *    when the padding of scanline 0 is ignored),
+ *   and starts at:
+ *      pScanLine0 + (Height - 1) * lStride
+ *   (with lStride < 0, therefore the start is <= pScanLine0).
+ *
+ * See the VidBitBlt() implementation for an example.
+ * See also:
+ * https://learn.microsoft.com/en-us/windows/win32/directshow/top-down-vs--bottom-up-dibs
+ * https://learn.microsoft.com/en-us/windows/win32/medfound/image-stride
+ *
+ * @param[in]   BitsPerPixel
+ * The bitmap bit depth. Only 4-bpp bitmaps are currently supported.
+ *
+ * @param[in]   lStride
+ * The horizontal stride in bytes (width + bytes padding) of the bitmap data.
+ * The sign of lStride specifies the bitmap data orientation in memory:
+ * - if lStride >= 0, the bitmap is in top-down orientation.
+ * - if lStride <  0, the bitmap is in bottom-up orientation.
+ * See the VidBitBlt() implementation for an example.
+ *
+ * @return  None.
+ **/
 static VOID
 BitBlt(
     _In_ ULONG Left,
     _In_ ULONG Top,
     _In_ ULONG Width,
     _In_ ULONG Height,
-    _In_reads_bytes_(Height * Stride) PUCHAR Buffer,
-    _In_ ULONG BitsPerPixel,
-    _In_ ULONG Stride)
+    _When_(Width == 0 || Height == 0, _In_)
+    _When_(Width > 0 && Height > 0 && lStride >= 0,
+        _In_reads_bytes_((Width * BitsPerPixel + 7) / 8 + (Height - 1) * lStride))
+    _When_(Width > 0 && Height > 0 && lStride < 0,
+        _In_ _At_(pScanLine0 + (Height - 1) * lStride,
+             _In_reads_bytes_((Width * BitsPerPixel + 7) / 8 - (Height - 1) * lStride)))
+        PUCHAR pScanLine0,
+    _In_ _Pre_satisfies_(/*BitsPerPixel == 1 ||*/ BitsPerPixel == 4)
+        ULONG BitsPerPixel,
+    _In_ _Pre_satisfies_((lStride >= 0 &&  lStride >= (Width * BitsPerPixel + 7) / 8) ||
+                         (lStride <  0 && -lStride >= (Width * BitsPerPixel + 7) / 8))
+        LONG lStride)
 {
-    ULONG X, Y, Pixel;
-    UCHAR Colors;
+    ULONG X, Y;
     PUCHAR InputBuffer;
     const ULONG Bottom = Top + Height;
     const ULONG Right = Left + Width;
 
-    /* Check if the buffer isn't 4bpp */
+    if ((Width == 0) || (Height == 0))
+        return;
+
     if (BitsPerPixel != 4)
     {
         /* FIXME: TODO */
+#if DBG
         DbgPrint("Unhandled BitBlt\n"
-                 "%lux%lu @ (%lu|%lu)\n"
+                 "%lux%lu @ (%lu,%lu)\n"
                  "Bits Per Pixel %lu\n"
-                 "Buffer: %p. Stride: %lu\n",
+                 "pScanLine0: 0x%p, lStride: %ld\n",
                  Width,
                  Height,
                  Left,
                  Top,
                  BitsPerPixel,
-                 Buffer,
-                 Stride);
+                 pScanLine0,
+                 lStride);
+#endif
         return;
     }
 
@@ -77,29 +146,50 @@ BitBlt(
     /* 4bpp blitting */
     for (Y = Top; Y < Bottom; ++Y)
     {
-        InputBuffer = Buffer;
+        ULONG PxlToggle = 0;
+        UCHAR Colors = 0, Color;
 
-        for (X = Left, Pixel = 0;
-             X < Right;
-             ++X, ++Pixel)
+        InputBuffer = pScanLine0;
+
+        for (X = Left; X < Right; ++X)
         {
-            if (Pixel % 2 == 0)
+            if ((PxlToggle ^= 1))
             {
                 /* Extract colors at every two pixels */
                 Colors = *InputBuffer++;
-
-                SetPixel(X, Y, Colors >> 4);
+                Color = Colors >> 4;
             }
             else
             {
-                SetPixel(X, Y, Colors & 0x0F);
+                Color = Colors & 0x0F;
             }
+            SetPixel(X, Y, Color);
         }
 
-        Buffer += Stride;
+        /* Move the scanline up or down within bitmap bounds */
+        if (Y+1 < Bottom)
+            pScanLine0 += lStride;
     }
 }
 
+/**
+ * @brief
+ * Blits an RLE-compressed 4-bpp bitmap on the screen.
+ *
+ * @param[in]   Left
+ * @param[in]   Top
+ * Left and Top pixel positions where the bitmap is blitted.
+ *
+ * @param[in]   Width
+ * @param[in]   Height
+ * The pixel dimensions of the bitmap.
+ *
+ * @param[in]   Buffer
+ * Points to the RLE-compressed bitmap data.
+ * The bitmap is always in top-down orientation in memory.
+ *
+ * @return  None.
+ **/
 static VOID
 RleBitBlt(
     _In_ ULONG Left,
@@ -114,6 +204,9 @@ RleBitBlt(
     ULONG Color, Color2;
     ULONG i, j;
     ULONG Code;
+
+    if ((Width == 0) || (Height == 0))
+        return;
 
     PrepareForSetPixel();
 
@@ -305,13 +398,31 @@ VidBufferToScreenBlt(
     _In_ ULONG Height,
     _In_ ULONG Stride)
 {
-    /* Make sure we have a width and height */
-    if (!Width || !Height)
-        return;
-
-    /* Call the helper function */
-    BitBlt(Left, Top, Width, Height, Buffer, 4, Stride);
+    /* Invoke the helper function, expecting a 4bpp format buffer */
+    BitBlt(Left, Top, Width, Height, Buffer, 4, (LONG)Stride);
 }
+
+#if (BOOTVID_EXPORTS_VERSION >= _WIN32_WINNT_WIN8) || defined(__REACTOS__)
+VOID
+NTAPI
+VidBitBltEx(
+    _In_ ULONG Left,
+    _In_ ULONG Top,
+    _In_ ULONG Width,
+    _In_ ULONG Height,
+    _In_reads_bytes_(Height * ((Width + 1) / 2)) PUCHAR Buffer)
+{
+    /*
+     * Invoke the helper function, expecting a 4bpp format buffer.
+     * Contrary to VidBufferToScreenBlt(), the buffer Stride (in bytes)
+     * is derived from the Width (in pixels).
+     *
+     * Note that Windows 8+ could have simply used VidBufferToScreenBlt() with
+     * a suitable Stride parameter instead of introducing a brand-new export...
+     */
+    BitBlt(Left, Top, Width, Height, Buffer, 4, (Width + 1) / 2);
+}
+#endif // (BOOTVID_EXPORTS_VERSION >= _WIN32_WINNT_WIN8) || __REACTOS__
 
 VOID
 NTAPI
@@ -321,11 +432,10 @@ VidBitBlt(
     _In_ ULONG Top)
 {
     PBITMAPINFOHEADER BitmapInfoHeader;
-    LONG Stride;
     PUCHAR BitmapOffset;
     ULONG PaletteCount;
 
-    /* Get the Bitmap Header */
+    /* Get the bitmap header */
     BitmapInfoHeader = (PBITMAPINFOHEADER)Buffer;
 
     /* Initialize the palette */
@@ -337,55 +447,42 @@ VidBitBlt(
     /* Make sure we can support this bitmap */
     ASSERT((BitmapInfoHeader->biBitCount * BitmapInfoHeader->biPlanes) <= 4);
 
-    /*
-     * Calculate the stride and align it on 32-bytes, then calculate
-     * the actual start of the bitmap data.
-     */
-    Stride = (BitmapInfoHeader->biBitCount * BitmapInfoHeader->biWidth) + 31;
-    Stride >>= 3;
-    Stride &= ~3;
+    /* Retrieve the start of the bitmap data */
     BitmapOffset = Buffer + sizeof(BITMAPINFOHEADER) + PaletteCount * sizeof(ULONG);
 
     /* Check the compression of the bitmap */
     if (BitmapInfoHeader->biCompression == BI_RLE4)
     {
-        /* Make sure we have a width and a height */
-        if ((BitmapInfoHeader->biWidth) && (BitmapInfoHeader->biHeight))
-        {
-            /* We can use RLE Bit Blt */
-            RleBitBlt(Left,
-                      Top,
-                      BitmapInfoHeader->biWidth,
-                      BitmapInfoHeader->biHeight,
-                      BitmapOffset);
-        }
+        RleBitBlt(Left,
+                  Top,
+                  BitmapInfoHeader->biWidth,
+                  BitmapInfoHeader->biHeight,
+                  BitmapOffset);
     }
     else
     {
-        /* Check if the height is negative */
+        /* Calculate the signed stride in bytes, aligned up to 32 bits */
+        LONG lStride;
+        lStride = ALIGN_UP_BY(BitmapInfoHeader->biBitCount * BitmapInfoHeader->biWidth, 32) >> 3;
+
         if (BitmapInfoHeader->biHeight < 0)
         {
-            /* Make it positive in the header */
+            /* Top-down DIB: make the height positive */
             BitmapInfoHeader->biHeight *= -1;
         }
         else
         {
-            /* Update buffer offset */
-            BitmapOffset += ((BitmapInfoHeader->biHeight - 1) * Stride);
-            Stride *= -1;
+            /* Bottom-up DIB: adjust the start of the bitmap data and negate the stride */
+            BitmapOffset += ((BitmapInfoHeader->biHeight - 1) * lStride);
+            lStride *= -1;
         }
 
-        /* Make sure we have a width and a height */
-        if ((BitmapInfoHeader->biWidth) && (BitmapInfoHeader->biHeight))
-        {
-            /* Do the BitBlt */
-            BitBlt(Left,
-                   Top,
-                   BitmapInfoHeader->biWidth,
-                   BitmapInfoHeader->biHeight,
-                   BitmapOffset,
-                   BitmapInfoHeader->biBitCount,
-                   Stride);
-        }
+        BitBlt(Left,
+               Top,
+               BitmapInfoHeader->biWidth,
+               BitmapInfoHeader->biHeight,
+               BitmapOffset,
+               BitmapInfoHeader->biBitCount,
+               lStride);
     }
 }

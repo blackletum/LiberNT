@@ -9,6 +9,7 @@
 
 #include <k32.h>
 #include <ndk/rtltypes.h>
+#include <ndk/rtlfuncs.h>
 
 #define NDEBUG
 #include <debug.h>
@@ -19,9 +20,17 @@ C_ASSERT(FIELD_OFFSET(FIBER, StackBase) == 0x08);
 C_ASSERT(FIELD_OFFSET(FIBER, StackLimit) == 0x0C);
 C_ASSERT(FIELD_OFFSET(FIBER, DeallocationStack) == 0x10);
 C_ASSERT(FIELD_OFFSET(FIBER, FiberContext) == 0x14);
+#if (NTDDI_VERSION >= NTDDI_LONGHORN)
+C_ASSERT(FIELD_OFFSET(FIBER, Wx86Tib) == 0x2E0);
+C_ASSERT(FIELD_OFFSET(FIBER, ActivationContextStackPointer) == 0x2E4);
+C_ASSERT(FIELD_OFFSET(FIBER, FlsData) == 0x2E8);
+C_ASSERT(FIELD_OFFSET(FIBER, GuaranteedStackBytes) == 0x2EC);
+C_ASSERT(FIELD_OFFSET(FIBER, TebFlags) == 0x2F0);
+#else
 C_ASSERT(FIELD_OFFSET(FIBER, GuaranteedStackBytes) == 0x2E0);
 C_ASSERT(FIELD_OFFSET(FIBER, FlsData) == 0x2E4);
 C_ASSERT(FIELD_OFFSET(FIBER, ActivationContextStackPointer) == 0x2E8);
+#endif
 C_ASSERT(RTL_FLS_MAXIMUM_AVAILABLE == FLS_MAXIMUM_AVAILABLE);
 #endif // _M_IX86
 
@@ -69,7 +78,11 @@ ConvertFiberToThread(VOID)
 
     /* Check if the thread is already not a fiber */
     Teb = NtCurrentTeb();
+#if (NTDDI_VERSION < NTDDI_LONGHORN)
     if (!Teb->HasFiberData)
+#else
+    if (!Teb->DbgHasFiberData)
+#endif
     {
         /* Fail */
         SetLastError(ERROR_ALREADY_THREAD);
@@ -77,7 +90,11 @@ ConvertFiberToThread(VOID)
     }
 
     /* This thread won't run a fiber anymore */
+#if (NTDDI_VERSION < NTDDI_LONGHORN)
     Teb->HasFiberData = FALSE;
+#else
+    Teb->DbgHasFiberData = FALSE;
+#endif
     FiberData = Teb->NtTib.FiberData;
     Teb->NtTib.FiberData = NULL;
 
@@ -113,7 +130,11 @@ ConvertThreadToFiberEx(_In_opt_ LPVOID lpParameter,
 
     /* Are we already a fiber? */
     Teb = NtCurrentTeb();
+#if (NTDDI_VERSION < NTDDI_LONGHORN)
     if (Teb->HasFiberData)
+#else
+    if (Teb->DbgHasFiberData)
+#endif
     {
         /* Fail */
         SetLastError(ERROR_ALREADY_FIBER);
@@ -140,6 +161,10 @@ ConvertThreadToFiberEx(_In_opt_ LPVOID lpParameter,
     Fiber->FlsData = Teb->FlsData;
     Fiber->GuaranteedStackBytes = Teb->GuaranteedStackBytes;
     Fiber->ActivationContextStackPointer = Teb->ActivationContextStackPointer;
+#if (NTDDI_VERSION >= NTDDI_LONGHORN)
+    Fiber->Wx86Tib = NULL;
+    Fiber->TebFlags = 0;
+#endif
 
     /* Save FPU State if requested, otherwise just the basic registers */
     Fiber->FiberContext.ContextFlags = (dwFlags & FIBER_FLAG_FLOAT_SWITCH) ?
@@ -148,7 +173,11 @@ ConvertThreadToFiberEx(_In_opt_ LPVOID lpParameter,
 
     /* Associate the fiber to the current thread */
     Teb->NtTib.FiberData = Fiber;
+#if (NTDDI_VERSION < NTDDI_LONGHORN)
     Teb->HasFiberData = TRUE;
+#else
+    Teb->DbgHasFiberData = TRUE;
+#endif
 
     /* Return opaque fiber data */
     return (LPVOID)Fiber;
@@ -265,6 +294,10 @@ CreateFiberEx(_In_ SIZE_T dwStackCommitSize,
     Fiber->GuaranteedStackBytes = 0;
     Fiber->FlsData = NULL;
     Fiber->ActivationContextStackPointer = ActivationContextStackPointer;
+#if (NTDDI_VERSION >= NTDDI_LONGHORN)
+    Fiber->Wx86Tib = NULL;
+    Fiber->TebFlags = 0;
+#endif
 
     /* Save FPU State if requested, otherwise just the basic registers */
     Fiber->FiberContext.ContextFlags = (dwFlags & FIBER_FLAG_FLOAT_SWITCH) ?
@@ -296,8 +329,14 @@ DeleteFiber(_In_ LPVOID lpFiber)
     /* Are we deleting ourselves? */
     Teb = NtCurrentTeb();
     Fiber = (PFIBER)lpFiber;
+
+#if (NTDDI_VERSION < NTDDI_LONGHORN)
     if ((Teb->HasFiberData) &&
         (Teb->NtTib.FiberData == Fiber))
+#else
+    if ((Teb->DbgHasFiberData) &&
+        (Teb->NtTib.FiberData == Fiber))
+#endif
     {
         /* Just exit */
         ExitThread(1);
@@ -330,7 +369,11 @@ WINAPI
 IsThreadAFiber(VOID)
 {
     /* Return flag in the TEB */
+#if (NTDDI_VERSION < NTDDI_LONGHORN)
     return NtCurrentTeb()->HasFiberData;
+#else
+    return NtCurrentTeb()->DbgHasFiberData;
+#endif
 }
 
 /*
@@ -340,6 +383,19 @@ DWORD
 WINAPI
 FlsAlloc(PFLS_CALLBACK_FUNCTION lpCallback)
 {
+#if (DLL_EXPORT_VERSION >= _WIN32_WINNT_VISTA)
+    NTSTATUS Status;
+    DWORD dwFlsIndex;
+
+    Status = RtlFlsAlloc(lpCallback, &dwFlsIndex);
+    if (!NT_SUCCESS(Status))
+    {
+        BaseSetLastNTError(Status);
+        return FLS_OUT_OF_INDEXES;
+    }
+
+    return dwFlsIndex;
+#else
     DWORD dwFlsIndex;
     PPEB Peb = NtCurrentPeb();
     PRTL_FLS_DATA pFlsData;
@@ -389,6 +445,7 @@ FlsAlloc(PFLS_CALLBACK_FUNCTION lpCallback)
     }
     RtlReleasePebLock();
     return dwFlsIndex;
+#endif
 }
 
 
@@ -399,6 +456,17 @@ BOOL
 WINAPI
 FlsFree(DWORD dwFlsIndex)
 {
+#if (DLL_EXPORT_VERSION >= _WIN32_WINNT_VISTA)
+    NTSTATUS Status;
+    Status = RtlFlsFree(dwFlsIndex);
+    if (!NT_SUCCESS(Status))
+    {
+        BaseSetLastNTError(Status);
+        return FALSE;
+    }
+
+    return TRUE;
+#else
     BOOL ret;
     PPEB Peb = NtCurrentPeb();
 
@@ -449,6 +517,7 @@ FlsFree(DWORD dwFlsIndex)
     _SEH2_END;
 
     return ret;
+#endif
 }
 
 

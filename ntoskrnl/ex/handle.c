@@ -281,7 +281,7 @@ ExpFreeHandleTableEntry(IN PHANDLE_TABLE HandleTable,
                         IN PHANDLE_TABLE_ENTRY HandleTableEntry)
 {
     ULONG OldValue, *Free;
-    ULONG LockIndex;
+    PEX_PUSH_LOCK Lock;
     PAGED_CODE();
 
     /* Sanity checks */
@@ -294,20 +294,21 @@ ExpFreeHandleTableEntry(IN PHANDLE_TABLE HandleTable,
     /* Mark the handle as free */
     Handle.TagBits = 0;
 
-    /* Check if we're FIFO */
+    /* Default to the delayed free list */
+    Free = &HandleTable->LastFree;
+
+    /* Strict FIFO requires all freed entries to go through LastFree */
     if (!HandleTable->StrictFIFO)
     {
-        /* Select a lock index */
-        LockIndex = Handle.Index % 4;
+        Lock = &HandleTable->HandleTableLock[Handle.Index % 4];
 
-        /* Select which entry to use */
-        Free = (HandleTable->HandleTableLock[LockIndex].Locked) ?
-                &HandleTable->FirstFree : &HandleTable->LastFree;
-    }
-    else
-    {
-        /* No need to worry about locking, take the last entry */
-        Free = &HandleTable->LastFree;
+        /* A thread may still be reading this entry's old freelist link */
+        if (ExTryToAcquirePushLockExclusive(Lock))
+        {
+            /* No old readers remain, so the entry can be reused immediately */
+            ExReleasePushLockExclusive(Lock);
+            Free = &HandleTable->FirstFree;
+        }
     }
 
     /* Start value change loop */
@@ -647,18 +648,19 @@ ULONG
 NTAPI
 ExpMoveFreeHandles(IN PHANDLE_TABLE HandleTable)
 {
-    ULONG LastFree, i;
+    ULONG FirstFree, LastFree, i;
+    PHANDLE_TABLE_ENTRY Entry;
+    EXHANDLE Handle;
 
     /* Clear the last free index */
-    LastFree = InterlockedExchange((PLONG) &HandleTable->LastFree, 0);
+    LastFree = InterlockedExchangeUL(&HandleTable->LastFree, 0);
 
     /* Check if we had no index */
     if (!LastFree) return LastFree;
 
-    /* Acquire the locks we need */
-    for (i = 1; i < 4; i++)
+    /* Wait for all locks to be released */
+    for (i = 1; i < ARRAYSIZE(HandleTable->HandleTableLock); i++)
     {
-        /* Acquire this lock exclusively */
         ExWaitOnPushLock(&HandleTable->HandleTableLock[i]);
     }
 
@@ -666,11 +668,36 @@ ExpMoveFreeHandles(IN PHANDLE_TABLE HandleTable)
     if (!HandleTable->StrictFIFO)
     {
         /* Update the first free index */
-        if (!InterlockedCompareExchange((PLONG) &HandleTable->FirstFree, LastFree, 0))
+        FirstFree = InterlockedCompareExchangeUL(&HandleTable->FirstFree, LastFree, 0);
+        if (FirstFree == 0)
         {
             /* We're done, exit */
             return LastFree;
         }
+
+        /* Someone else already installed a free list.
+           First follow the list to the last entry, so we can link
+           it up to the existing list in FirstFree. */
+        Handle.Value = LastFree;
+        for (;;)
+        {
+            Entry = ExpLookupHandleTableEntry(HandleTable, Handle);
+            if (Entry->NextFreeTableEntry == 0)
+                break;
+            Handle.Value = Entry->NextFreeTableEntry;
+        }
+
+        /* Now do the exchange in a loop, handling any concurrent
+           change to HandleTable->FirstFree */
+        do
+        {
+            Entry->NextFreeTableEntry = FirstFree;
+            FirstFree = InterlockedCompareExchangeUL(&HandleTable->FirstFree,
+                                                     LastFree,
+                                                     Entry->NextFreeTableEntry);
+        } while (FirstFree != Entry->NextFreeTableEntry);
+
+        return LastFree;
     }
 
     /* We are strict FIFO, we need to reverse the entries */

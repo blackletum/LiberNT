@@ -2801,7 +2801,7 @@ RtlInitializeContext(
     _Out_ PCONTEXT ThreadContext,
     _In_opt_ PVOID ThreadStartParam,
     _In_ PTHREAD_START_ROUTINE ThreadStartAddress,
-    _In_ PINITIAL_TEB InitialTeb
+    _In_ PVOID StackBase
 );
 
 #ifdef _M_AMD64
@@ -3726,6 +3726,17 @@ RtlInvertRangeList(
 NTSYSAPI
 NTSTATUS
 NTAPI
+RtlInvertRangeListEx(
+    _Out_ PRTL_RANGE_LIST InvertedRangeList,
+    _In_ PRTL_RANGE_LIST RangeList,
+    _In_ UCHAR Attributes,
+    _In_opt_ PVOID UserData,
+    _In_opt_ PVOID Owner
+);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
 RtlAddRange(
     _Inout_ PRTL_RANGE_LIST RangeList,
     _In_ ULONGLONG Start,
@@ -3761,8 +3772,8 @@ RtlFindRange(
     _In_ PRTL_RANGE_LIST RangeList,
     _In_ ULONGLONG Minimum,
     _In_ ULONGLONG Maximum,
-    _In_ ULONG Length,
-    _In_ ULONG Alignment,
+    _In_ ULONGLONG Length,
+    _In_ ULONGLONG Alignment,
     _In_ ULONG Flags,
     _In_ UCHAR AttributeAvailableMask,
     _In_opt_ PVOID Context,
@@ -3788,6 +3799,15 @@ NTSYSAPI
 NTSTATUS
 NTAPI
 RtlGetFirstRange(
+    _In_ PRTL_RANGE_LIST RangeList,
+    _Out_ PRTL_RANGE_LIST_ITERATOR Iterator,
+    _Outptr_ PRTL_RANGE *Range
+);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlGetLastRange(
     _In_ PRTL_RANGE_LIST RangeList,
     _Out_ PRTL_RANGE_LIST_ITERATOR Iterator,
     _Outptr_ PRTL_RANGE *Range
@@ -4389,7 +4409,7 @@ RtlEnlargedUnsignedMultiply(
     return Product;
 }
 
-#if defined(_AMD64_) || defined(_IA64_)
+#if defined(_AMD64_) || defined(_IA64_) || defined(_ARM64_)
 static __inline
 LARGE_INTEGER
 NTAPI_INLINE
@@ -4415,7 +4435,7 @@ RtlExtendedLargeIntegerDivide(
     _Out_opt_ PULONG Remainder
 );
 
-#endif /* defined(_AMD64_) || defined(_IA64_) */
+#endif /* defined(_AMD64_) || defined(_IA64_) || defined(_ARM64_) */
 
 #endif
 
@@ -4472,6 +4492,7 @@ RtlIpv4AddressToStringExA(
     _Inout_ PULONG AddressStringLength
 );
 
+NTSYSAPI
 NTSTATUS
 NTAPI
 RtlIpv4AddressToStringExW(
@@ -4616,6 +4637,14 @@ NTAPI
 RtlQueryTimeZoneInformation(
     _Out_ PRTL_TIME_ZONE_INFORMATION TimeZoneInformation);
 
+#if (_WIN32_WINNT >= _WIN32_WINNT_VISTA) || defined(__REACTOS__)
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlQueryDynamicTimeZoneInformation(
+    _Out_ PRTL_DYNAMIC_TIME_ZONE_INFORMATION TimeZoneInformation);
+#endif /* _WIN32_WINNT >= _WIN32_WINNT_VISTA */
+
 NTSYSAPI
 VOID
 NTAPI
@@ -4629,6 +4658,12 @@ NTSTATUS
 NTAPI
 RtlSetTimeZoneInformation(
     _In_ PRTL_TIME_ZONE_INFORMATION TimeZoneInformation);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlSetDynamicTimeZoneInformation(
+    _In_ PRTL_DYNAMIC_TIME_ZONE_INFORMATION TimeZoneInformation);
 
 _Success_(return != FALSE)
 NTSYSAPI
@@ -5091,6 +5126,32 @@ RtlRunOnceComplete(
     _In_ ULONG Flags,
     _In_opt_ PVOID Context);
 
+#if (NTDDI_VERSION >= NTDDI_WIN10)
+#define RTLP_NUMBER_OF_NTUSER_WNDPROCS 24
+#else
+#define RTLP_NUMBER_OF_NTUSER_WNDPROCS 23
+#endif
+#define RTLP_NUMBER_OF_NTUSER_WORKERPROCS 11
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlInitializeNtUserPfn(
+    _In_reads_bytes_(SizeOfProcsA) const VOID* WndProcsA,
+    _In_ SIZE_T SizeOfProcsA,
+    _In_reads_bytes_(SizeOfProcsW) const VOID* WndProcsW,
+    _In_ SIZE_T SizeOfProcsW,
+    _In_reads_bytes_(SizeOfProcsX) const VOID* WorkerProcs,
+    _In_ SIZE_T SizeOfProcsX);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlRetrieveNtUserPfn(
+    _Outptr_ const VOID** NtdllWndProcsA,
+    _Outptr_ const VOID** NtdllWndProcsW,
+    _Outptr_ const VOID** NtdllWorkerProcs);
+
 #endif
 
 #if (_WIN32_WINNT >= _WIN32_WINNT_VISTA) || (defined(__REACTOS__) && defined(_NTDLLBUILD_))
@@ -5119,6 +5180,8 @@ RtlReleaseSRWLockShared(IN OUT PRTL_SRWLOCK SRWLock);
 VOID
 NTAPI
 RtlReleaseSRWLockExclusive(IN OUT PRTL_SRWLOCK SRWLock);
+#endif
+#if (_WIN32_WINNT >= _WIN32_WINNT_VISTA) || defined(__REACTOS__)
 
 NTSYSAPI
 NTSTATUS
@@ -5129,22 +5192,6 @@ RtlConvertLCIDToString(
     _In_ ULONG Padding,
     _Out_writes_(Size) PWSTR pResultBuf,
     _In_ ULONG Size);
-
-_Success_(return != FALSE)
-NTSYSAPI
-BOOLEAN
-NTAPI
-RtlCultureNameToLCID(
-    _In_ PCUNICODE_STRING String,
-    _Out_ PLCID Lcid);
-
-_Success_(return != FALSE)
-NTSYSAPI
-BOOLEAN
-NTAPI
-RtlLCIDToCultureName(
-    _In_ LCID Lcid,
-    _Inout_ PUNICODE_STRING String);
 
 NTSYSAPI
 NTSTATUS
@@ -5175,6 +5222,57 @@ RtlIsValidLocaleName(
 
 #endif /* Win Vista or ReactOS Ntdll build */
 
+#if (NTDDI_VERSION >= NTDDI_VISTA) || (DLL_EXPORT_VERSION >= _WIN32_WINNT_VISTA)
+
+typedef VOID (NTAPI *PFLS_CALLBACK_FUNCTION)(PVOID);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlFlsAlloc(
+    _In_ PFLS_CALLBACK_FUNCTION Callback,
+    _Out_ PULONG FlsIndex);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlFlsFree(
+    _In_ ULONG FlsIndex);
+
+#endif /* (NTDDI_VERSION >= NTDDI_VISTA) || (DLL_EXPORT_VERSION >= _WIN32_WINNT_VISTA) */
+
+#if (NTDDI_VERSION >= NTDDI_WIN10)
+
+NTSTATUS
+NTAPI
+RtlFlsGetValue(
+    _In_ ULONG FlsIndex,
+    _Out_ PVOID* FlsData);
+
+NTSTATUS
+NTAPI
+RtlFlsSetValue(
+    _In_ ULONG FlsIndex,
+    _In_ PVOID FlsData);
+
+#endif /* NTDDI_VERSION >= NTDDI_WIN10 */
+
+#if (NTDDI_VERSION >= NTDDI_WIN11)
+
+NTSTATUS
+NTAPI
+RtlFlsAllocEx(
+    _In_ PFLS_CALLBACK_FUNCTION Callback,
+    _Out_opt_ PULONG Unknown,
+    _Out_ PULONG FlsIndex);
+
+PVOID
+WINAPI
+RtlFlsGetValue2(
+    _In_ ULONG FlsIndex);
+
+#endif /* NTDDI_VERSION >= NTDDI_WIN11 */
+
 #if (_WIN32_WINNT >= _WIN32_WINNT_WIN7) || (defined(__REACTOS__) && defined(_NTDLLBUILD_))
 
 // NTSYSAPI
@@ -5190,6 +5288,27 @@ RtlTryAcquireSRWLockExclusive(PRTL_SRWLOCK SRWLock);
 #endif /* Win7 or ReactOS Ntdll build */
 
 #endif // NTOS_MODE_USER
+
+#if (defined(NTOS_MODE_USER) && (_WIN32_WINNT >= _WIN32_WINNT_VISTA)) || \
+    (_WIN32_WINNT >= _WIN32_WINNT_WIN8) || defined(__REACTOS__)
+
+_Success_(return != FALSE)
+NTSYSAPI
+BOOLEAN
+NTAPI
+RtlCultureNameToLCID(
+    _In_ PCUNICODE_STRING String,
+    _Out_ PLCID Lcid);
+
+_Success_(return != FALSE)
+NTSYSAPI
+BOOLEAN
+NTAPI
+RtlLCIDToCultureName(
+    _In_ LCID Lcid,
+    _Inout_ PUNICODE_STRING String);
+
+#endif /* Vista+ ntdll, Win8+ ntoskrnl, or ReactOS */
 
 NTSYSAPI
 NTSTATUS

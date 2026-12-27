@@ -3,7 +3,7 @@
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Chinese (Simplified) resource file
  * TRANSLATORS: Copyright 2009 Jingjing Fu <jingjingf@188.com>
- *              Copyright 2018 Luke Luo <njlyf2011@hotmail.com>
+ *              Copyright 2018-2026 Luo Yufan <njlyf2011@hotmail.com>
  *              Copyright 2021 Wu Haotian <rigoligo03@gmail.com>
  */
 
@@ -19,7 +19,7 @@ BEGIN
     LTEXT REACTOS_STR_PRODUCT_NAME, IDC_STATIC, 10, 128, 116, 9
     LTEXT "版本", IDC_ROSVERSION, 10, 137, 116, 9
     LTEXT KERNEL_VERSION_REVISION_RC, IDC_STATIC, 10, 146, 110, 9
-    LTEXT "开机时间：", IDC_STATIC, 4, 161, 100, 9
+    LTEXT "系统运行时间：", IDC_STATIC, 4, 161, 100, 9
     LTEXT "", IDC_UPTIME, 10, 173, 116, 9
     LTEXT "计算机：", IDC_STATIC, 124, 116, 100, 9
     LTEXT "", IDC_MACHINELINE1, 130, 128, 118, 9
@@ -41,10 +41,10 @@ BEGIN
     ICON IDI_DEVMGR, IDC_STATIC, 12, 18, 23, 21, SS_ICON
     LTEXT "设备管理器列出了计算机上安装的所有硬件设备。使用“设备管理器”可以更改任何设备的属性。", IDC_STATIC, 42, 18, 204, 24
     PUSHBUTTON "设备管理器(&D)...", IDC_HARDWARE_DEVICE_MANAGER, 154, 48, 90, 15
-    GROUPBOX "添加硬件向导", IDC_STATIC, 6, 79, 244, 61
+    GROUPBOX "硬件向导", IDC_STATIC, 6, 79, 244, 61
     ICON IDI_ADDHW, IDC_STATIC, 12, 90, 23, 21, SS_ICON
-    LTEXT "“添加硬件向导”帮助您安装新的硬件。", IDC_STATIC, 42, 90, 204, 24
-    PUSHBUTTON "添加硬件向导(&H)", IDC_HARDWARE_WIZARD, 154, 120, 90, 15
+    LTEXT "“硬件向导”帮助您安装、卸载、修复、拔出、弹出和配置硬件。", IDC_STATIC, 42, 90, 204, 24
+    PUSHBUTTON "硬件向导(&H)", IDC_HARDWARE_WIZARD, 154, 120, 90, 15
     GROUPBOX "硬件配置文件", IDC_STATIC, 6, 149, 244, 61
     ICON IDI_HARDPROF, IDC_STATIC, 12, 160, 23, 21, SS_ICON
     LTEXT "硬件配置文件为您提供了一种设置和存储不同硬件配置的方法。", IDC_STATIC, 42, 160, 204, 24
@@ -101,7 +101,7 @@ BEGIN
     LTEXT "启动 ReactOS 时：", IDC_STATIC, 14, 142, 210, 8
     AUTORADIOBUTTON "等待用户选定硬件配置文件(&W)", IDC_HRDPROFWAIT, 14, 158, 133, 8, WS_GROUP
     AUTORADIOBUTTON "秒内还没有选定配置文件，就请从列出的文件中选择第一个(&S)", IDC_HRDPROFSELECT, 14, 173, 190, 8
-    LTEXT "编辑", IDC_STATIC, 65, 187, 35, 8
+    LTEXT "秒", IDC_STATIC, 65, 187, 35, 8
     EDITTEXT IDC_HRDPROFEDIT, 25, 185, 35, 12
     CONTROL "", IDC_HRDPROFUPDWN, "msctls_updown32", UDS_SETBUDDYINT | UDS_ALIGNRIGHT |
             UDS_AUTOBUDDY | UDS_ARROWKEYS | UDS_NOTHOUSANDS | WS_CHILD | WS_VISIBLE, 25, 185, 7, 10
@@ -333,33 +333,33 @@ BEGIN
 END
 
 IDD_VISUALEFFECTS DIALOGEX 6, 18, 227, 204
-CAPTION "Visual Effects"
+CAPTION "视觉效果"
 FONT 8, "MS Shell Dlg"
 STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
 BEGIN
-   LTEXT "Select the settings you want to use for the appearance and performance of ReactOS on this computer.", IDC_STATIC, 7, 6, 208, 18
+   LTEXT "选择此计算机上 ReactOS 的外观与性能设置。", IDC_STATIC, 7, 6, 208, 18
    CONTROL "", IDC_TREE, "SysTreeView32", TVS_LINESATROOT | TVS_DISABLEDRAGDROP | WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP, 7, 32, 213, 168
 END
 
 IDD_ADVANCEDPERF DIALOGEX 6, 18, 227, 128
-CAPTION "Advanced"
+CAPTION "高级"
 FONT 8, "MS Shell Dlg"
 STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
 BEGIN
-   GROUPBOX "CPU scheduling", IDC_STATIC, 7, 8, 213, 46
-   LTEXT "Adjust for best performance of:", IDC_STATIC, 14, 23, 199, 8
-   AUTORADIOBUTTON "&Programs", IDC_CPUCLIENT, 14, 36, 75, 12
-   AUTORADIOBUTTON "Background &services", IDC_CPUSERVER, 96, 36, 85, 12
-   GROUPBOX "Virtual memory", IDC_STATIC, 7, 60, 213, 57
-   LTEXT "A paging file is an area on the hard disk that ReactOS uses as if it were RAM.", IDC_STATIC, 14, 74, 199, 16
-   PUSHBUTTON "&Change...", IDC_CHANGESWAP, 163, 97, 50, 14
+   GROUPBOX "处理器调度", IDC_STATIC, 7, 8, 213, 46
+   LTEXT "优先优化以下任务的性能：", IDC_STATIC, 14, 23, 199, 8
+   AUTORADIOBUTTON "程序(&P)", IDC_CPUCLIENT, 14, 36, 75, 12
+   AUTORADIOBUTTON "后台服务(&S)", IDC_CPUSERVER, 96, 36, 85, 12
+   GROUPBOX "虚拟内存", IDC_STATIC, 7, 60, 213, 57
+   LTEXT "ReactOS 使用硬盘上的分页文件来扩展可用内存。", IDC_STATIC, 14, 74, 199, 16
+   PUSHBUTTON "更改(&C)...", IDC_CHANGESWAP, 163, 97, 50, 14
 END
 
 STRINGTABLE
 BEGIN
     IDS_CPLSYSTEMNAME "系统"
     IDS_CPLSYSTEMDESCRIPTION "查看您的计算机系统的信息并更改各种系统及硬件设置"
-    IDS_PERFORMANCEOPTIONS "Performance Options"
+    IDS_PERFORMANCEOPTIONS "性能选项"
     IDS_MEGABYTE "MB 内存"
     IDS_GIGABYTE "GB 内存"
     IDS_TERABYTE "TB 内存"
@@ -380,7 +380,7 @@ BEGIN
     IDS_USERPROFILE_MODIFIED "修改"
     IDS_USERPROFILE_LOCAL "本地"
     IDS_USERPROFILE_ROAMING "漫游"
-    IDS_USERPROFILE_MANDATORY "必要"
+    IDS_USERPROFILE_MANDATORY "强制"
     IDS_USERPROFILE_CONFIRM_DELETE "您确定要删除 %s 的配置文件吗？"
     IDS_USERPROFILE_CONFIRM_DELETE_TITLE "确认删除"
     IDS_USERPROFILE_ACCOUNT_UNKNOWN "未知账户"
@@ -397,7 +397,7 @@ BEGIN
     IDS_INFOREBOOT "您必须重新启动计算机，才能应用更改。"
     IDS_HWPROFILE_CONFIRM_DELETE_TITLE "确认配置文件删除"
     IDS_HWPROFILE_CONFIRM_DELETE "你确定你想要删除的硬件配置文件？“%s”？"
-    IDS_HWPROFILE_ALREADY_IN_USE "配置式名称已在使用。"
+    IDS_HWPROFILE_ALREADY_IN_USE "配置文件名称已在使用。"
     IDS_HWPROFILE_PROFILE "配置文件"
     IDS_HWPROFILE_WARNING "警告"
     IDS_ENVIRONMENT_WARNING "所作的更改将全部丢失，接下来将以文本方式编辑此变量的值。"

@@ -1,6 +1,8 @@
 #ifndef __WIN32K_NTUSER_H
 #define __WIN32K_NTUSER_H
 
+#include <ndk/kbd.h>
+
 struct _PROCESSINFO;
 struct _THREADINFO;
 struct _DESKTOP;
@@ -12,6 +14,9 @@ struct tagPOPUPMENU;
 
 #define HANDLEENTRY_DESTROY 1
 #define HANDLEENTRY_INDESTROY 2
+/* A job was granted access to this handle, so freeing it has
+   to sweep the granted lists (see IntCleanupGrantedHandle) */
+#define HANDLEENTRY_GRANTED 4
 
 typedef struct _USER_HANDLE_ENTRY
 {
@@ -103,6 +108,28 @@ typedef struct _LARGE_ANSI_STRING
     ULONG bAnsi:1;
     PCHAR Buffer;
 } LARGE_ANSI_STRING, *PLARGE_ANSI_STRING;
+
+typedef struct tagKBDTABLE_MULTI_AUX_ENTRY
+{
+    HANDLE hFile;
+    ULONG offTable;
+} KBDTABLE_MULTI_AUX_ENTRY, *PKBDTABLE_MULTI_AUX_ENTRY;
+
+#define MAX_LAYOUT_FILENAME 32
+
+typedef struct tagKBDTABLE_MULTI_EX
+{
+    KBDTABLE_MULTI Multi;
+    WCHAR szRealDllName[MAX_LAYOUT_FILENAME];
+    KBDTABLE_MULTI_AUX_ENTRY AuxEntries[KBDTABLE_MULTI_MAX];
+} KBDTABLE_MULTI_EX, *PKBDTABLE_MULTI_EX;
+
+typedef struct tagCLIENTKEYBOARDTYPE
+{
+    ULONG Type;
+    ULONG SubType;
+    ULONG FunctionKey;
+} CLIENTKEYBOARDTYPE, *PCLIENTKEYBOARDTYPE;
 
 VOID
 NTAPI
@@ -289,6 +316,7 @@ typedef struct tagCLIPBOARDDATA
 #define TIF_INGETTEXTLENGTH         0x08000000
 #define TIF_ANSILENGTH              0x10000000
 #define TIF_DISABLEHOOKS            0x20000000
+#define TIF_JOBRESTRICTED           0x40000000
 
 typedef struct _CALLBACKWND
 {
@@ -816,6 +844,9 @@ typedef struct _PFNCLIENT
     WNDPROC pfnDispatchDefWindowProc;
     WNDPROC pfnDispatchMessage;
     WNDPROC pfnMDIActivateDlgProc;
+#if (NTDDI_VERSION >= NTDDI_WIN10)
+    WNDPROC pfnFilteredProcessRedirectingWndProc;
+#endif
 } PFNCLIENT, *PPFNCLIENT;
 
 /*
@@ -2630,13 +2661,13 @@ NtUserKillTimer(
 HKL
 NTAPI
 NtUserLoadKeyboardLayoutEx(
-    IN HANDLE hFile,
-    IN DWORD offTable,
-    IN PVOID pTables,
-    IN HKL hOldKL,
-    IN PUNICODE_STRING puszKLID,
-    IN DWORD dwNewKL,
-    IN UINT Flags);
+    _In_ HANDLE hFile,
+    _In_ ULONG offTable,
+    _In_opt_ PKBDTABLE_MULTI_EX pMulti,
+    _In_opt_ HKL hOldKL,
+    _In_ PUNICODE_STRING puszKLID,
+    _In_ ULONG dwNewKL,
+    _In_ UINT Flags);
 
 BOOL
 NTAPI
@@ -3532,9 +3563,9 @@ NtUserUpdatePerUserSystemParameters(
 BOOL
 NTAPI
 NtUserUserHandleGrantAccess(
-    IN HANDLE hUserHandle,
-    IN HANDLE hJob,
-    IN BOOL bGrant);
+    _In_ HANDLE hUserHandle,
+    _In_ HANDLE hJob,
+    _In_ BOOL bGrant);
 
 BOOL
 NTAPI

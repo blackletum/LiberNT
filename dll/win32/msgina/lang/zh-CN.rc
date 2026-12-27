@@ -3,7 +3,7 @@
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Chinese (Simplified) resource file
  * TRANSLATORS: Copyright 2015 Henry Tang Ih <henrytang2@hotmail.com>
- *              Copyright 2018 Luke Luo <njlyf2011@hotmail.com>
+ *              Copyright 2018-2026 Luo Yufan <njlyf2011@hotmail.com>
  *              Copyright 2021 Wu Haotian <rigoligo03@gmail.com>
  */
 
@@ -14,7 +14,7 @@ STYLE NOT WS_VISIBLE | DS_CENTER | DS_MODALFRAME | DS_SHELLFONT | WS_BORDER | WS
 CAPTION "请稍候..."
 FONT 9, "宋体"
 BEGIN
-    CONTROL IDI_ROSLOGO, IDC_ROSLOGO, "Static", SS_BITMAP, 0, 0, 275, 54
+    CONTROL "", IDC_ROSLOGO, "Static", SS_OWNERDRAW, 0, 0, 275, 54
     CONTROL "", IDC_BAR, "Static", SS_OWNERDRAW, 0, 44, 275, 4
     LTEXT "", IDC_STATUS_MESSAGE, 7, 59, 261, 12, SS_WORDELLIPSIS
 END
@@ -24,8 +24,8 @@ STYLE NOT WS_VISIBLE | DS_CENTER | DS_MODALFRAME | DS_SHELLFONT | WS_BORDER | WS
 CAPTION "欢迎使用 ReactOS"
 FONT 9, "宋体"
 BEGIN
-    CONTROL IDI_ROSLOGO, IDC_ROSLOGO, "Static", SS_BITMAP, 0, 0, 275, 54
-    CONTROL IDI_BAR, IDC_BAR, "Static", SS_BITMAP, 0, 44, 275, 4
+    CONTROL "", IDC_ROSLOGO, "Static", SS_OWNERDRAW, 0, 0, 275, 54
+    CONTROL "", IDC_BAR, "Static", SS_OWNERDRAW, 0, 44, 275, 4
     ICON IDI_KEYBOARD, IDC_STATIC, 7, 53, 32, 32
     LTEXT "请按 Ctrl-Alt-Delete 登录。", IDC_STATIC, 38, 59, 230, 14
 END
@@ -35,8 +35,8 @@ STYLE NOT WS_VISIBLE | DS_CENTER | DS_MODALFRAME | DS_SHELLFONT | WS_BORDER | WS
 CAPTION "登录"
 FONT 9, "宋体"
 BEGIN
-    CONTROL IDI_ROSLOGO, IDC_ROSLOGO, "Static", SS_BITMAP, 0, 0, 275, 54
-    CONTROL IDI_BAR, IDC_BAR, "Static", SS_BITMAP, 0, 44, 275, 4
+    CONTROL "", IDC_ROSLOGO, "Static", SS_OWNERDRAW, 0, 0, 275, 54
+    CONTROL "", IDC_BAR, "Static", SS_OWNERDRAW, 0, 44, 275, 4
     LTEXT "用户名：", IDC_STATIC, 6, 60, 52, 8
     EDITTEXT IDC_LOGON_USERNAME, 60, 57, 155, 14, ES_AUTOHSCROLL
     LTEXT "密码：", IDC_STATIC, 6, 78, 52, 8
@@ -53,7 +53,7 @@ STYLE NOT WS_VISIBLE | DS_CENTER | DS_MODALFRAME | DS_SHELLFONT | WS_BORDER | WS
 CAPTION "安全"
 FONT 9, "宋体"
 BEGIN
-    CONTROL IDI_ROSLOGO, IDC_ROSLOGO, "Static", SS_BITMAP, 0, 0, 275, 54
+    CONTROL "", IDC_ROSLOGO, "Static", SS_OWNERDRAW, 0, 0, 275, 54
     GROUPBOX "登录消息", IDC_STATIC, 7, 50, 261, 52
     LTEXT "<Message>", IDC_SECURITY_MESSAGE, 15, 62, 245, 18
     LTEXT "<Logon date>", IDC_SECURITY_LOGONDATE, 15, 83, 245, 8
@@ -71,7 +71,7 @@ STYLE NOT WS_VISIBLE | DS_CENTER | DS_MODALFRAME | DS_SHELLFONT | WS_BORDER | WS
 CAPTION "计算机已锁定"
 FONT 9, "宋体"
 BEGIN
-    CONTROL IDI_ROSLOGO, IDC_ROSLOGO, "Static", SS_BITMAP, 0, 0, 275, 54
+    CONTROL "", IDC_ROSLOGO, "Static", SS_OWNERDRAW, 0, 0, 275, 54
     ICON IDI_LOCKICON, IDC_STATIC, 7, 59, 20, 20
     LTEXT "此计算机正在被使用，已被锁定。", IDC_STATIC, 36, 61, 232, 8
     LTEXT "<Message>", IDC_LOCKED_MESSAGE, 37, 75, 231, 26
@@ -83,7 +83,7 @@ STYLE NOT WS_VISIBLE | DS_CENTER | DS_MODALFRAME | DS_SHELLFONT | WS_BORDER | WS
 CAPTION "解除锁定计算机"
 FONT 9, "宋体"
 BEGIN
-    CONTROL IDI_ROSLOGO, IDC_ROSLOGO, "Static", SS_BITMAP, 0, 0, 275, 54
+    CONTROL "", IDC_ROSLOGO, "Static", SS_OWNERDRAW, 0, 0, 275, 54
     ICON IDI_LOCKICON, IDC_STATIC, 7, 59, 20, 20
     LTEXT "此计算机正在被使用，并已经锁定。", IDC_STATIC, 36, 61, 232, 8
     LTEXT "<Message>", IDC_UNLOCK_MESSAGE, 36, 75, 232, 26
@@ -100,7 +100,7 @@ STYLE NOT WS_VISIBLE | DS_CENTER | DS_MODALFRAME | DS_SHELLFONT | WS_BORDER | WS
 CAPTION "更改密码"
 FONT 9, "宋体"
 BEGIN
-    CONTROL IDI_ROSLOGO, IDC_ROSLOGO, "Static", SS_BITMAP, 0, 0, 275, 54
+    CONTROL "", IDC_ROSLOGO, "Static", SS_OWNERDRAW, 0, 0, 275, 54
     LTEXT "用户名：", IDC_STATIC, 7, 61, 78, 8
     EDITTEXT IDC_CHANGEPWD_USERNAME, 90, 59, 127, 12, ES_AUTOHSCROLL
     LTEXT "登录到：", IDC_STATIC, 7, 78, 78, 8
@@ -131,8 +131,8 @@ STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUPWINDOW | WS_CAPTION
 CAPTION "关闭 ReactOS"
 FONT 9, "宋体"
 BEGIN
-    CONTROL IDI_ROSLOGO, IDC_ROSLOGO, "Static", SS_BITMAP, 0, 0, 275, 54
-    CONTROL IDI_BAR, IDC_BAR, "Static", SS_BITMAP, 0, 44, 275, 4
+    CONTROL "", IDC_ROSLOGO, "Static", SS_OWNERDRAW, 0, 0, 275, 54
+    CONTROL "", IDC_BAR, "Static", SS_OWNERDRAW, 0, 44, 275, 4
     ICON IDI_SHUTDOWN, IDC_STATIC, 9, 57, 21, 20, WS_GROUP
     LTEXT "你想让计算机做什么？(&W)", IDC_STATIC, 39, 57, 167, 10
     COMBOBOX IDC_SHUTDOWN_ACTION, 39, 70, 165, 210, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
@@ -151,7 +151,7 @@ STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUPWINDOW | WS_CAPTION
 CAPTION "关闭 ReactOS"
 FONT 9, "宋体"
 BEGIN
-    CONTROL IDI_ROSLOGO, IDC_ROSLOGO, "Static", SS_BITMAP, 0, 0, 275, 54
+    CONTROL "", IDC_ROSLOGO, "Static", SS_OWNERDRAW, 0, 0, 275, 54
     ICON IDI_SHUTDOWN, IDC_STATIC, 9, 57, 21, 20, WS_GROUP
     LTEXT "你想让计算机做什么？(&W)", IDC_STATIC, 39, 57, 167, 10
     COMBOBOX IDC_SHUTDOWN_ACTION, 39, 70, 190, 210, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
@@ -236,17 +236,17 @@ BEGIN
     IDS_LOGONTITLE "登录消息"
     IDS_LOGONWRONGUSERORPWD "系统不能让您登录。请确认您的用户名和域是否正确，然后再次输入密码。密码是区分大小写的，必须输入正确。"
     IDS_LOGONUSERDISABLED "您的帐户已被禁用。请咨询您的系统管理员。"
-    IDS_PASSWORDMUSTCHANGE "您需要更改您在首次登录时使用的密码。"
+    IDS_PASSWORDMUSTCHANGE "首次登录时必须更改密码。"
     IDS_PASSWORDEXPIRED "您的密码已过期，必须更改。"
     IDS_ACCOUNTEXPIRED "您的帐户已过期。请咨询您的系统管理员。"
     IDS_ACCOUNTLOCKED "您的账户已被锁定，无法登录。请咨询您的系统管理员。"
     IDS_INVALIDLOGONHOURS "您的账户具有的时间限制阻止您现在登录。请稍后再试。"
     IDS_INVALIDWORKSTATION "您的账户设置阻止了您在这台计算机登录。请在另一台计算机尝试登录。"
     IDS_ACCOUNTRESTRICTION "您的账户由于账户限制而不能登录。"
-    IDS_EMERGENCYLOGOFFTITLE "Log Off ReactOS"
-    IDS_EMERGENCYLOGOFF "Click OK to immediately log off. Any unsaved data will be lost. Use this only as a last resort."
-    IDS_EMERGENCYRESTARTTITLE "Emergency restart"
-    IDS_EMERGENCYRESTART "Click OK to immediately restart. Any unsaved data will be lost. Use this only as a last resort."
+    IDS_EMERGENCYLOGOFFTITLE "注销 ReactOS 会话"
+    IDS_EMERGENCYLOGOFF "按“确定”将立即结束当前会话，尚未保存的内容会丢失。请仅在别无办法时使用此操作。"
+    IDS_EMERGENCYRESTARTTITLE "紧急重新启动"
+    IDS_EMERGENCYRESTART "按“确定”将立即重新启动计算机，尚未保存的内容会丢失。请仅在别无办法时使用此操作。"
 END
 
 /* Shutdown Dialog Strings */

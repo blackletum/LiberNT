@@ -12,6 +12,9 @@
 #define NDEBUG
 #include <debug.h>
 
+#include <initguid.h>
+#include <wdmguid.h>
+
 typedef enum _EXTENSION_TYPE
 {
     PdoExtensionType = 0xC0,
@@ -135,6 +138,36 @@ HalpAddDevice(IN PDRIVER_OBJECT DriverObject,
     return Status;
 }
 
+static
+VOID
+NTAPI
+HalpBusInterfaceReference(PVOID Context)
+{
+    PPDO_EXTENSION HalPdoExtension = ((PDEVICE_OBJECT)Context)->DeviceExtension;
+    InterlockedIncrement(&HalPdoExtension->InterfaceReferenceCount);
+}
+
+static
+VOID
+NTAPI
+HalpBusInterfaceDereference(PVOID Context)
+{
+    PPDO_EXTENSION HalPdoExtension = ((PDEVICE_OBJECT)Context)->DeviceExtension;
+    InterlockedDecrement(&HalPdoExtension->InterfaceReferenceCount);
+}
+
+static
+PDMA_ADAPTER
+NTAPI
+HalpBusInterfaceGetDmaAdapter(
+    _Inout_opt_ PVOID Context,
+    _In_ PDEVICE_DESCRIPTION DeviceDescriptor,
+    _Out_ PULONG NumberOfMapRegisters)
+{
+    DeviceDescriptor->BusNumber = 0;
+    return HalpGetDmaAdapter(Context, DeviceDescriptor, NumberOfMapRegisters);
+}
+
 NTSTATUS
 NTAPI
 HalpQueryInterface(IN PDEVICE_OBJECT DeviceObject,
@@ -145,14 +178,107 @@ HalpQueryInterface(IN PDEVICE_OBJECT DeviceObject,
                    IN PINTERFACE Interface,
                    OUT PULONG Length)
 {
-    DPRINT1("HalpQueryInterface({%08X-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X}) is UNIMPLEMENTED\n",
+    NTSTATUS Status = STATUS_NOT_SUPPORTED;
+
+    if (((PFDO_EXTENSION)DeviceObject->DeviceExtension)->ExtensionType == FdoExtensionType)
+    {
+        //TODO: Does PC98 Have PIR? Or does it needs it's own Arbiter?
+#if !defined(SARCH_XBOX) && !defined(SARCH_PC98)
+        if ((CM_RESOURCE_TYPE)(ULONG_PTR)InterfaceSpecificData != CmResourceTypeInterrupt)
+            return Status;
+
+        if (IsEqualIID(InterfaceType, &GUID_ARBITER_INTERFACE_STANDARD))
+        {
+            /* Without this, lines are translated to vectors first and the root arbitrates them */
+            if (!HalpLegacyPCArbitratesIrqs())
+                return Status;
+
+            Status = HalpLegacyPCCreateArbiter(DeviceObject);
+            if (NT_SUCCESS(Status))
+                Status = HalpLegacyPCQueryArbInterface(Interface, InterfaceBufferSize, Length);
+        }
+        else if (IsEqualIID(InterfaceType, &GUID_TRANSLATOR_INTERFACE_STANDARD))
+        {
+            Status = HalpLegacyPCQueryIrqTranslator(Interface,
+                                                    InterfaceBufferSize,
+                                                    Length);
+        }
+
+        return Status;
+#endif
+    }
+
+    if (IsEqualIID(InterfaceType, &GUID_BUS_INTERFACE_STANDARD))
+    {
+        PBUS_INTERFACE_STANDARD BusInterface = (PBUS_INTERFACE_STANDARD)Interface;
+
+        *Length = sizeof(*BusInterface);
+        if (InterfaceBufferSize < sizeof(*BusInterface))
+            return STATUS_BUFFER_TOO_SMALL;
+        
+        RtlZeroMemory(BusInterface, sizeof(*BusInterface));
+        BusInterface->Size = sizeof(*BusInterface);
+        BusInterface->Version = 1;
+        BusInterface->Context = DeviceObject;
+        BusInterface->InterfaceDereference = HalpBusInterfaceDereference;
+        BusInterface->InterfaceReference = HalpBusInterfaceDereference;
+        BusInterface->GetDmaAdapter = HalpBusInterfaceGetDmaAdapter;
+    }
+    else if (IsEqualIID(InterfaceType, &GUID_PCI_BUS_INTERFACE_STANDARD))
+    {
+        PPCI_BUS_INTERFACE_STANDARD PciBusInterface = (PPCI_BUS_INTERFACE_STANDARD)Interface;
+
+        *Length = sizeof(*PciBusInterface);
+        if (InterfaceBufferSize < sizeof(*PciBusInterface))
+            return STATUS_BUFFER_TOO_SMALL;
+        
+        RtlZeroMemory(PciBusInterface, sizeof(*PciBusInterface));
+        PciBusInterface->Size = sizeof(*PciBusInterface);
+        PciBusInterface->Version = 1;
+        PciBusInterface->Context = DeviceObject;
+        PciBusInterface->InterfaceDereference = HalpBusInterfaceDereference;
+        PciBusInterface->InterfaceReference = HalpBusInterfaceReference;
+        PciBusInterface->WriteConfig = (PCI_READ_WRITE_CONFIG)HaliPciInterfaceWriteConfig;
+        PciBusInterface->ReadConfig = (PCI_READ_WRITE_CONFIG)HaliPciInterfaceReadConfig;
+    }
+    else
+    {
+        DPRINT1("HalpQueryInterface({%08X-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X}) is UNIMPLEMENTED\n",
             InterfaceType->Data1, InterfaceType->Data2, InterfaceType->Data3,
             InterfaceType->Data4[0], InterfaceType->Data4[1],
             InterfaceType->Data4[2], InterfaceType->Data4[3],
             InterfaceType->Data4[4], InterfaceType->Data4[5],
             InterfaceType->Data4[6], InterfaceType->Data4[7]);
-    return STATUS_NOT_SUPPORTED;
+    }
+
+    return Status;
 }
+
+#if !defined(SARCH_XBOX) && !defined(SARCH_PC98)
+/* The bus FDO provides ISA bus 0, so resources no bus driver translates reach
+   its arbiter and translator */
+static
+NTSTATUS
+NTAPI
+HalpQueryLegacyBusInformation(
+    _Out_ PLEGACY_BUS_INFORMATION *Information)
+{
+    PLEGACY_BUS_INFORMATION BusInformation;
+
+    PAGED_CODE();
+
+    BusInformation = ExAllocatePoolWithTag(PagedPool, sizeof(*BusInformation), TAG_HAL);
+    if (!BusInformation)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    BusInformation->BusTypeGuid = GUID_BUS_TYPE_INTERNAL;
+    BusInformation->LegacyBusType = Isa;
+    BusInformation->BusNumber = 0;
+
+    *Information = BusInformation;
+    return STATUS_SUCCESS;
+}
+#endif
 
 NTSTATUS
 NTAPI
@@ -647,9 +773,9 @@ HalpDispatchPnp(IN PDEVICE_OBJECT DeviceObject,
                 DPRINT("Querying interface for FDO\n");
                 Status = HalpQueryInterface(DeviceObject,
                                             IoStackLocation->Parameters.QueryInterface.InterfaceType,
-                                            IoStackLocation->Parameters.QueryInterface.Size,
-                                            IoStackLocation->Parameters.QueryInterface.InterfaceSpecificData,
                                             IoStackLocation->Parameters.QueryInterface.Version,
+                                            IoStackLocation->Parameters.QueryInterface.InterfaceSpecificData,
+                                            IoStackLocation->Parameters.QueryInterface.Size,
                                             IoStackLocation->Parameters.QueryInterface.Interface,
                                             (PVOID)&Irp->IoStatus.Information);
                 break;
@@ -670,6 +796,13 @@ HalpDispatchPnp(IN PDEVICE_OBJECT DeviceObject,
                 Status = HalpQueryCapabilities(DeviceObject,
                                                IoStackLocation->Parameters.DeviceCapabilities.Capabilities);
                 break;
+
+#if !defined(SARCH_XBOX) && !defined(SARCH_PC98)
+            case IRP_MN_QUERY_LEGACY_BUS_INFORMATION:
+
+                Status = HalpQueryLegacyBusInformation((PVOID)&Irp->IoStatus.Information);
+                break;
+#endif
 
             default:
 
@@ -746,9 +879,9 @@ HalpDispatchPnp(IN PDEVICE_OBJECT DeviceObject,
                 DPRINT("Querying interface for PDO\n");
                 Status = HalpQueryInterface(DeviceObject,
                                             IoStackLocation->Parameters.QueryInterface.InterfaceType,
-                                            IoStackLocation->Parameters.QueryInterface.Size,
-                                            IoStackLocation->Parameters.QueryInterface.InterfaceSpecificData,
                                             IoStackLocation->Parameters.QueryInterface.Version,
+                                            IoStackLocation->Parameters.QueryInterface.InterfaceSpecificData,
+                                            IoStackLocation->Parameters.QueryInterface.Size,
                                             IoStackLocation->Parameters.QueryInterface.Interface,
                                             (PVOID)&Irp->IoStatus.Information);
                 break;

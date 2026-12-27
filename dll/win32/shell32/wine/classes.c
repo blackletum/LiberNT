@@ -184,8 +184,12 @@ BOOL HCR_GetDefaultVerbW( HKEY hkeyClass, LPCWSTR szVerb, LPWSTR szDest, DWORD l
         *szDest = UNICODE_NULL;
 
         /* then fallback to 'open' */
+#ifdef __REACTOS__
+        if (!RegOpenKeyExW(hkeyClass, L"shell\\open\\command", 0, KEY_READ, &hkey))
+#else
         lstrcpyW(sTemp, L"shell\\open\\command");
         if (!RegOpenKeyExW(hkeyClass, sTemp, 0, KEY_READ, &hkey))
+#endif
         {
             RegCloseKey(hkey);
             lstrcpynW(szDest, L"open", len);
@@ -435,7 +439,7 @@ BOOL HCR_GetClassNameW(REFIID riid, LPWSTR szDest, DWORD len)
         if (StringFromCLSID(riid, &pStr) == S_OK)
         {
             DWORD dwLen = buflen * sizeof(WCHAR);
-            swprintf(szName, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CLSID\\%s", pStr);
+            _swprintf(szName, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CLSID\\%s", pStr);
             if (!RegGetValueW(HKEY_CURRENT_USER, szName, NULL, RRF_RT_REG_SZ, NULL, (PVOID)szDest, &dwLen))
             {
                 ret = TRUE;

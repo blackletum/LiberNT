@@ -102,6 +102,14 @@ MiCheckForUserStackOverflow(IN PVOID Address,
         {
             /* Success! */
             Teb->NtTib.StackLimit = NextStackAddress;
+
+#if defined(_WIN64) && defined(BUILD_WOW64_ENABLED)
+            /* Update WOW64 32-bit TEB stack limit */
+            if (CurrentThread->ThreadsProcess->Wow64Process != NULL)
+            {
+                PS_GET_TEB32_FROM_TEB(Teb)->NtTib.StackLimit = PtrToUlong(Teb->NtTib.StackLimit);
+            }
+#endif
         }
         else
         {
@@ -116,6 +124,14 @@ MiCheckForUserStackOverflow(IN PVOID Address,
 
     /* Update the stack limit */
     Teb->NtTib.StackLimit = (PVOID)((ULONG_PTR)NextStackAddress + GuaranteedSize);
+
+#if defined(_WIN64) && defined(BUILD_WOW64_ENABLED)
+    /* Update WOW64 32-bit TEB stack limit */
+    if (CurrentThread->ThreadsProcess->Wow64Process != NULL)
+    {
+        PS_GET_TEB32_FROM_TEB(Teb)->NtTib.StackLimit = PtrToUlong(Teb->NtTib.StackLimit);
+    }
+#endif
 
     /* Now move the guard page to the next page */
     Status = ZwAllocateVirtualMemory(NtCurrentProcess(),
@@ -507,14 +523,12 @@ MiZeroPfn(IN PFN_NUMBER PageFrameNumber)
     if (Pfn1->u3.e1.CacheAttribute == MiWriteCombined)
     {
         /* Write combining, no caching */
-        MI_PAGE_DISABLE_CACHE(&TempPte);
-        MI_PAGE_WRITE_COMBINED(&TempPte);
+        MI_MAKE_PTE_WRITE_COMBINE(&TempPte);
     }
     else if (Pfn1->u3.e1.CacheAttribute == MiNonCached)
     {
-        /* Write through, no caching */
-        MI_PAGE_DISABLE_CACHE(&TempPte);
-        MI_PAGE_WRITE_THROUGH(&TempPte);
+        /* Disable caching */
+        MI_MAKE_PTE_NON_CACHED(&TempPte);
     }
 
     /* Make the system PTE valid with our PFN */
@@ -558,14 +572,12 @@ MiCopyPfn(
     if (DestPfn->u3.e1.CacheAttribute == MiWriteCombined)
     {
         /* Write combining, no caching */
-        MI_PAGE_DISABLE_CACHE(&TempPte);
-        MI_PAGE_WRITE_COMBINED(&TempPte);
+        MI_MAKE_PTE_WRITE_COMBINE(&TempPte);
     }
     else if (DestPfn->u3.e1.CacheAttribute == MiNonCached)
     {
-        /* Write through, no caching */
-        MI_PAGE_DISABLE_CACHE(&TempPte);
-        MI_PAGE_WRITE_THROUGH(&TempPte);
+        /* Disable caching */
+        MI_MAKE_PTE_NON_CACHED(&TempPte);
     }
 
     /* Make the system PTE valid with our PFN */
@@ -578,7 +590,7 @@ MiCopyPfn(
     /* Setup caching */
     if (SrcPfn->u3.e1.CacheAttribute == MiNonCached)
     {
-        MI_PAGE_DISABLE_CACHE(&TempPte);
+        MI_MAKE_PTE_NON_CACHED(&TempPte);
     }
 
     /* Make the system PTE valid with our PFN */
@@ -858,14 +870,12 @@ MiCompleteProtoPteFault(IN BOOLEAN StoreInstruction,
     if (Pfn1->u3.e1.CacheAttribute == MiWriteCombined)
     {
         /* Write combining, no caching */
-        MI_PAGE_DISABLE_CACHE(&TempPte);
-        MI_PAGE_WRITE_COMBINED(&TempPte);
+        MI_MAKE_PTE_WRITE_COMBINE(&TempPte);
     }
     else if (Pfn1->u3.e1.CacheAttribute == MiNonCached)
     {
-        /* Write through, no caching */
-        MI_PAGE_DISABLE_CACHE(&TempPte);
-        MI_PAGE_WRITE_THROUGH(&TempPte);
+        /* Disable caching */
+        MI_MAKE_PTE_NON_CACHED(&TempPte);
     }
 
     /* Check if this is a kernel or user address */
@@ -1315,11 +1325,11 @@ MiResolveProtoPteFault(IN BOOLEAN StoreInstruction,
 #if MI_TRACE_PFNS
         /* Update debug info */
         if (TrapInformation)
-            MiGetPfnEntry(PointerProtoPte->u.Hard.PageFrameNumber)->CallSite = (PVOID)((PKTRAP_FRAME)TrapInformation)->Eip;
+            MiGetPfnEntry(PointerProtoPte->u.Hard.PageFrameNumber)->CallSite = (PVOID)KeGetTrapFramePc(TrapInformation);
         else
             MiGetPfnEntry(PointerProtoPte->u.Hard.PageFrameNumber)->CallSite = _ReturnAddress();
 #endif
-                                      
+
         ASSERT(NT_SUCCESS(Status));
     }
 
@@ -1674,7 +1684,7 @@ MiDispatchFault(IN ULONG FaultCode,
 #if MI_TRACE_PFNS
         /* Update debug info */
         if (TrapInformation)
-            MiGetPfnEntry(PointerPte->u.Hard.PageFrameNumber)->CallSite = (PVOID)((PKTRAP_FRAME)TrapInformation)->Eip;
+            MiGetPfnEntry(PointerPte->u.Hard.PageFrameNumber)->CallSite = (PVOID)KeGetTrapFramePc(TrapInformation);
         else
             MiGetPfnEntry(PointerPte->u.Hard.PageFrameNumber)->CallSite = _ReturnAddress();
 #endif
@@ -2254,7 +2264,7 @@ UserFault:
         UserPdeFault = FALSE;
         /* Update debug info */
         if (TrapInformation)
-            MiGetPfnEntry(PointerPde->u.Hard.PageFrameNumber)->CallSite = (PVOID)((PKTRAP_FRAME)TrapInformation)->Eip;
+            MiGetPfnEntry(PointerPde->u.Hard.PageFrameNumber)->CallSite = (PVOID)KeGetTrapFramePc(TrapInformation);
         else
             MiGetPfnEntry(PointerPde->u.Hard.PageFrameNumber)->CallSite = _ReturnAddress();
 #endif
@@ -2377,7 +2387,7 @@ UserFault:
 #if MI_TRACE_PFNS
         /* Update debug info */
         if (TrapInformation)
-            MiGetPfnEntry(PointerPte->u.Hard.PageFrameNumber)->CallSite = (PVOID)((PKTRAP_FRAME)TrapInformation)->Eip;
+            MiGetPfnEntry(PointerPte->u.Hard.PageFrameNumber)->CallSite = (PVOID)KeGetTrapFramePc(TrapInformation);
         else
             MiGetPfnEntry(PointerPte->u.Hard.PageFrameNumber)->CallSite = _ReturnAddress();
 #endif
@@ -2641,7 +2651,18 @@ ExitUser:
 
     if (Status == STATUS_NO_MEMORY)
     {
-        MmRebalanceMemoryConsumersAndWait();
+        /* Don't wait on the balancer while holding AddressCreationLock (CORE-20761) */
+        if (CurrentProcess->AddressCreationLock.Owner == KeGetCurrentThread())
+        {
+            static LARGE_INTEGER TinyTime = {{-1L, -1L}};
+            MmRebalanceMemoryConsumers();
+            KeDelayExecutionThread(KernelMode, FALSE, &TinyTime);
+        }
+        else
+        {
+            MmRebalanceMemoryConsumersAndWait();
+        }
+
         goto UserFault;
     }
 

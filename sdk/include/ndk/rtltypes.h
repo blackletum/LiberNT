@@ -81,6 +81,14 @@ extern "C" {
 #define RTL_RANGE_LIST_ADD_IF_CONFLICT                      0x00000001
 #define RTL_RANGE_LIST_ADD_SHARED                           0x00000002
 
+//
+// Flags for RtlIsRangeAvailable
+//
+// Both are viewable through PCI.sys's behaviors on ROM space and Shared IRQs.
+//
+#define RTL_RANGE_LIST_SHARED_OK                           0x00000001
+#define RTL_RANGE_LIST_NULL_CONFLICT_OK                    0x00000002
+
 #define RTL_RANGE_SHARED                                    0x01
 #define RTL_RANGE_CONFLICT                                  0x02
 
@@ -214,6 +222,8 @@ C_ASSERT(HEAP_CREATE_VALID_MASK == 0x0007F0FF);
 #define RTL_REGISTRY_MAXIMUM                                6
 #define RTL_REGISTRY_HANDLE                                 0x40000000
 #define RTL_REGISTRY_OPTIONAL                               0x80000000
+
+/* RTL_QUERY_REGISTRY_TABLE.Flags */
 #define RTL_QUERY_REGISTRY_SUBKEY                           0x00000001
 #define RTL_QUERY_REGISTRY_TOPKEY                           0x00000002
 #define RTL_QUERY_REGISTRY_REQUIRED                         0x00000004
@@ -221,6 +231,11 @@ C_ASSERT(HEAP_CREATE_VALID_MASK == 0x0007F0FF);
 #define RTL_QUERY_REGISTRY_NOEXPAND                         0x00000010
 #define RTL_QUERY_REGISTRY_DIRECT                           0x00000020
 #define RTL_QUERY_REGISTRY_DELETE                           0x00000040
+#define RTL_QUERY_REGISTRY_NOSTRING                         0x00000080 // deprecated
+#define RTL_QUERY_REGISTRY_TYPECHECK                        0x00000100
+
+#define RTL_QUERY_REGISTRY_TYPECHECK_SHIFT  24
+#define RTL_QUERY_REGISTRY_TYPECHECK_MASK   (0xff << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT)
 
 //
 // Versioning
@@ -433,6 +448,9 @@ typedef enum _RTL_BSD_ITEM_TYPE
     RtlBsdItemErrorInfo,
     RtlBsdItemPowerButtonPressInfo,
     RtlBsdItemChecksum,
+    RtlBsdPowerTransitionExtension,
+    RtlBsdItemFeatureConfigurationState,
+    RtlBsdItemRevocationListInfo,
     RtlBsdItemMax
 } RTL_BSD_ITEM_TYPE, *PRTL_BSD_ITEM_TYPE;
 
@@ -1222,12 +1240,12 @@ typedef struct _RTL_FLS_DATA
 //
 // Unload Event Trace Structure for RtlGetUnloadEventTrace
 //
-#define RTL_UNLOAD_EVENT_TRACE_NUMBER 16
+#define RTL_UNLOAD_EVENT_TRACE_NUMBER 64
 
 typedef struct _RTL_UNLOAD_EVENT_TRACE
 {
     PVOID BaseAddress;
-    ULONG SizeOfImage;
+    SIZE_T SizeOfImage;
     ULONG Sequence;
     ULONG TimeDateStamp;
     ULONG CheckSum;
@@ -1320,27 +1338,44 @@ typedef struct _RTL_BSD_POWER_BUTTON_PRESS_INFO
     ULONG TransitionLatestCheckpointSequenceNumber;
 } RTL_BSD_POWER_BUTTON_PRESS_INFO, *PRTL_BSD_POWER_BUTTON_PRESS_INFO;
 
+typedef struct _RTL_BSD_DATA_POWER_TRANSITION_EXTENSION
+{
+    UCHAR SystemIdleTransition : 1;
+    UCHAR FanError : 1;
+    UCHAR ThermalShutdown : 1;
+    UCHAR Reserved : 5;
+} RTL_BSD_DATA_POWER_TRANSITION_EXTENSION, *PRTL_BSD_DATA_POWER_TRANSITION_EXTENSION;
+
+typedef struct _RTL_BSD_ITEM_REVOCATION_LIST
+{
+    /* FIXME: We currently have no idea of what fields does this structure have yet */
+    PVOID Dummy;
+} RTL_BSD_ITEM_REVOCATION_LIST, *PRTL_BSD_ITEM_REVOCATION_LIST;
+
 //
 // Main Structure for "bootstat.dat" RTL Data File
 //
 typedef struct _RTL_BSD_DATA
 {
-    ULONG Version;                                          // RtlBsdItemVersionNumber
-    ULONG ProductType;                                      // RtlBsdItemProductType
-    BOOLEAN AabEnabled;                                     // RtlBsdItemAabEnabled
-    UCHAR AabTimeout;                                       // RtlBsdItemAabTimeout
-    BOOLEAN LastBootSucceeded;                              // RtlBsdItemBootGood
-    BOOLEAN LastBootShutdown;                               // RtlBsdItemBootShutdown
-    BOOLEAN SleepInProgress;                                // RtlBsdSleepInProgress
-    RTL_BSD_DATA_POWER_TRANSITION PowerTransition;          // RtlBsdPowerTransition
-    UCHAR BootAttemptCount;                                 // RtlBsdItemBootAttemptCount
-    UCHAR LastBootCheckpoint;                               // RtlBsdItemBootCheckpoint
-    UCHAR Checksum;                                         // RtlBsdItemChecksum
-    ULONG LastBootId;                                       // RtlBsdItemBootId
-    ULONG LastSuccessfulShutdownBootId;                     // RtlBsdItemShutdownBootId
-    ULONG LastReportedAbnormalShutdownBootId;               // RtlBsdItemReportedAbnormalShutdownBootId
-    RTL_BSD_DATA_ERROR_INFO ErrorInfo;                      // RtlBsdItemErrorInfo
-    RTL_BSD_POWER_BUTTON_PRESS_INFO PowerButtonPressInfo;   // RtlBsdItemPowerButtonPressInfo
+    ULONG Version;                                                     // RtlBsdItemVersionNumber
+    ULONG ProductType;                                                 // RtlBsdItemProductType
+    BOOLEAN AabEnabled;                                                // RtlBsdItemAabEnabled
+    UCHAR AabTimeout;                                                  // RtlBsdItemAabTimeout
+    BOOLEAN LastBootSucceeded;                                         // RtlBsdItemBootGood
+    BOOLEAN LastBootShutdown;                                          // RtlBsdItemBootShutdown
+    BOOLEAN SleepInProgress;                                           // RtlBsdSleepInProgress
+    RTL_BSD_DATA_POWER_TRANSITION PowerTransition;                     // RtlBsdPowerTransition
+    UCHAR BootAttemptCount;                                            // RtlBsdItemBootAttemptCount
+    UCHAR LastBootCheckpoint;                                          // RtlBsdItemBootCheckpoint
+    UCHAR Checksum;                                                    // RtlBsdItemChecksum
+    ULONG LastBootId;                                                  // RtlBsdItemBootId
+    ULONG LastSuccessfulShutdownBootId;                                // RtlBsdItemShutdownBootId
+    ULONG LastReportedAbnormalShutdownBootId;                          // RtlBsdItemReportedAbnormalShutdownBootId
+    ULONG ItemFeatureConfigState;                                      // RtlBsdItemFeatureConfigurationState
+    RTL_BSD_DATA_ERROR_INFO ErrorInfo;                                 // RtlBsdItemErrorInfo
+    RTL_BSD_POWER_BUTTON_PRESS_INFO PowerButtonPressInfo;              // RtlBsdItemPowerButtonPressInfo
+    RTL_BSD_DATA_POWER_TRANSITION_EXTENSION PowerTransitionExtension;  // RtlBsdPowerTransitionExtension
+    RTL_BSD_ITEM_REVOCATION_LIST ItemRevocationList;                   // RtlBsdItemRevocationListInfo
 } RTL_BSD_DATA, *PRTL_BSD_DATA;
 
 #ifdef NTOS_MODE_USER
@@ -1575,7 +1610,7 @@ typedef struct _RTL_USER_PROCESS_PARAMETERS
     UNICODE_STRING ShellInfo;
     UNICODE_STRING RuntimeData;
     RTL_DRIVE_LETTER_CURDIR CurrentDirectories[RTL_MAX_DRIVE_LETTERS];
-#if (NTDDI_VERSION >= NTDDI_LONGHORN)
+#if (NTDDI_VERSION >= NTDDI_LONGHORN) || defined(__REACTOS__)
     SIZE_T EnvironmentSize;
 #endif
 #if (NTDDI_VERSION >= NTDDI_WIN7)
@@ -1735,6 +1770,19 @@ typedef struct _RTL_TIME_ZONE_INFORMATION
     LONG DaylightBias;
 } RTL_TIME_ZONE_INFORMATION, *PRTL_TIME_ZONE_INFORMATION;
 
+typedef struct _RTL_DYNAMIC_TIME_ZONE_INFORMATION
+{
+    LONG Bias;
+    WCHAR StandardName[32];
+    TIME_FIELDS StandardDate;
+    LONG StandardBias;
+    WCHAR DaylightName[32];
+    TIME_FIELDS DaylightDate;
+    LONG DaylightBias;
+    WCHAR TimeZoneKeyName[128];
+    BOOLEAN DynamicDaylightTimeDisabled;
+} RTL_DYNAMIC_TIME_ZONE_INFORMATION, *PRTL_DYNAMIC_TIME_ZONE_INFORMATION;
+
 //
 // Hotpatch Header
 //
@@ -1788,7 +1836,7 @@ typedef struct _STACK_TRACE_DATABASE
         PVOID Lock;
 
         /* Padding for ERESOURCE */
-#if defined(_M_AMD64)
+#ifdef _WIN64
         UCHAR Padding[0x68];
 #else
         UCHAR Padding[56];
@@ -1814,9 +1862,7 @@ typedef struct _STACK_TRACE_DATABASE
 
 // Validate that our padding is big enough:
 #ifndef NTOS_MODE_USER
-#if defined(_M_AMD64)
-C_ASSERT(sizeof(ERESOURCE) <= 0x68);
-#elif defined(_M_ARM64)
+#ifdef _WIN64
 C_ASSERT(sizeof(ERESOURCE) <= 0x68);
 #else
 C_ASSERT(sizeof(ERESOURCE) <= 56);

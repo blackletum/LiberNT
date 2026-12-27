@@ -129,7 +129,6 @@ GetContextSubContext(
 }
 
 
-static
 DWORD
 InterpretCommand(
     _In_ LPWSTR *argv,
@@ -140,7 +139,9 @@ InterpretCommand(
     PCOMMAND_GROUP pGroup = NULL;
     PCOMMAND_ENTRY pCommand = NULL;
     INTERPRETER_STATE State = STATE_ANALYZE;
-    DWORD dwArgIndex = 0;
+    DWORD dwArgIndex = 0, dwLocalArgCount;
+    LPWSTR *pLocalArgVector = NULL;
+    PALIAS_ENTRY pAliasEntry;
     DWORD dwError = ERROR_SUCCESS;
 
     /* If no args provided */
@@ -158,29 +159,47 @@ InterpretCommand(
         return ERROR_SUCCESS;
     }
 
+    pAliasEntry = GetAliasEntry(argv[0]);
+    if (pAliasEntry)
+    {
+        pLocalArgVector = HeapAlloc(GetProcessHeap(),
+                                    HEAP_ZERO_MEMORY,
+                                    (pAliasEntry->dwAliasVector + dwArgCount - 1) * sizeof(LPWSTR));
+        if (pLocalArgVector == NULL)
+            return ERROR_NOT_ENOUGH_MEMORY;
+        dwLocalArgCount = pAliasEntry->dwAliasVector + dwArgCount - 1;
+        CopyMemory(&(pLocalArgVector[0]), &(pAliasEntry->pAliasVector[0]), pAliasEntry->dwAliasVector * sizeof(LPWSTR));
+        CopyMemory(&(pLocalArgVector[pAliasEntry->dwAliasVector]), &(argv[1]), (dwArgCount - 1) * sizeof(LPWSTR));
+    }
+    else
+    {
+        dwLocalArgCount = dwArgCount;
+        pLocalArgVector = argv;
+    }
+
     pTempContext = pCurrentContext;
-    while (dwArgIndex < dwArgCount)
+    while ((dwArgIndex < dwLocalArgCount) && (State != STATE_DONE))
     {
         switch (State)
         {
             case STATE_ANALYZE:
                 DPRINT("STATE_ANALYZE\n");
 
-                pCommand = GetContextCommand(argv[dwArgIndex], pTempContext);
+                pCommand = GetContextCommand(pLocalArgVector[dwArgIndex], pTempContext);
                 if (pCommand != NULL)
                 {
                     State = STATE_COMMAND;
                     break;
                 }
 
-                pGroup = GetContextGroup(argv[dwArgIndex], pTempContext);
+                pGroup = GetContextGroup(pLocalArgVector[dwArgIndex], pTempContext);
                 if (pGroup != NULL)
                 {
                     State = STATE_GROUP;
                     break;
                 }
 
-                pTempSubContext = GetContextSubContext(argv[dwArgIndex], pTempContext);
+                pTempSubContext = GetContextSubContext(pLocalArgVector[dwArgIndex], pTempContext);
                 if (pTempSubContext != NULL)
                 {
                     State = STATE_CONTEXT;
@@ -193,9 +212,25 @@ InterpretCommand(
             case STATE_COMMAND:
                 DPRINT("STATE_COMMAND\n");
 
+                if (!CheckOsVersion(pCommand->pfnOsVersionCheck))
+                {
+                    DPRINT("Command: Version check failed!\n");
+                    dwError = ERROR_CMD_NOT_FOUND;
+                    State = STATE_DONE;
+                    break;
+                }
+
+                if (((pCommand->dwFlags & CMD_FLAG_LOCAL) && (g_pszMachine != NULL)) ||
+                    ((pCommand->dwFlags & CMD_FLAG_ONLINE) && (g_bOnline == FALSE)))
+                {
+                    dwError = ERROR_CMD_NOT_FOUND;
+                    State = STATE_DONE;
+                    break;
+                }
+
                 /* Check for help keywords */
-                if (((dwArgIndex + 1) == (dwArgCount - 1)) &&
-                    ((_wcsicmp(argv[dwArgIndex + 1], L"?") == 0) || (_wcsicmp(argv[dwArgIndex + 1], L"help") == 0)))
+                if (((dwArgIndex + 1) == (dwLocalArgCount - 1)) &&
+                    ((_wcsicmp(pLocalArgVector[dwArgIndex + 1], L"?") == 0) || (_wcsicmp(pLocalArgVector[dwArgIndex + 1], L"help") == 0)))
                 {
                     PrintCommandHelp(pTempContext, pGroup, pCommand);
                     State = STATE_DONE;
@@ -205,7 +240,7 @@ InterpretCommand(
                 if (pCommand->pfnCmdHandler != NULL)
                 {
                     dwArgIndex++;
-                    dwError = pCommand->pfnCmdHandler(pszMachine, argv, dwArgIndex, dwArgCount, 0, NULL, bDone);
+                    dwError = pCommand->pfnCmdHandler(g_pszMachine, pLocalArgVector, dwArgIndex, dwLocalArgCount, 0, NULL, bDone);
                     if (dwError != ERROR_SUCCESS)
                     {
                         if (dwError == ERROR_SHOW_USAGE)
@@ -218,7 +253,7 @@ InterpretCommand(
                     {
                         /* Execute the commands following a pushd command */
                         if ((_wcsicmp(pCommand->pwszCmdToken, L"pushd") == 0) &&
-                            (dwArgIndex < dwArgCount))
+                            (dwArgIndex < dwLocalArgCount))
                         {
                             State = STATE_ANALYZE;
                             break;
@@ -232,8 +267,24 @@ InterpretCommand(
             case STATE_GROUP:
                 DPRINT("STATE_GROUP\n");
 
+                if (!CheckOsVersion(pGroup->pfnOsVersionCheck))
+                {
+                    DPRINT("Group: Version check failed!\n");
+                    dwError = ERROR_CMD_NOT_FOUND;
+                    State = STATE_DONE;
+                    break;
+                }
+
+                if (((pGroup->dwFlags & CMD_FLAG_LOCAL) && (g_pszMachine != NULL)) ||
+                    ((pGroup->dwFlags & CMD_FLAG_ONLINE) && (g_bOnline == FALSE)))
+                {
+                    dwError = ERROR_CMD_NOT_FOUND;
+                    State = STATE_DONE;
+                    break;
+                }
+
                 /* Check for group without command */
-                if (dwArgIndex == (dwArgCount - 1))
+                if (dwArgIndex == (dwLocalArgCount - 1))
                 {
                     PrintGroupHelp(pTempContext, pGroup->pwszCmdGroupToken, TRUE);
                     State = STATE_DONE;
@@ -241,8 +292,8 @@ InterpretCommand(
                 }
 
                 /* Check for help keywords */
-                if (((dwArgIndex + 1) <= (dwArgCount - 1)) &&
-                    ((_wcsicmp(argv[dwArgIndex + 1], L"?") == 0) || (_wcsicmp(argv[dwArgIndex + 1], L"help") == 0)))
+                if (((dwArgIndex + 1) <= (dwLocalArgCount - 1)) &&
+                    ((_wcsicmp(pLocalArgVector[dwArgIndex + 1], L"?") == 0) || (_wcsicmp(pLocalArgVector[dwArgIndex + 1], L"help") == 0)))
                 {
                     PrintGroupHelp(pTempContext, pGroup->pwszCmdGroupToken, TRUE);
                     State = STATE_DONE;
@@ -250,7 +301,7 @@ InterpretCommand(
                 }
 
                 dwArgIndex++;
-                pCommand = GetGroupCommand(argv[dwArgIndex], pGroup);
+                pCommand = GetGroupCommand(pLocalArgVector[dwArgIndex], pGroup);
                 if (pCommand != NULL)
                 {
                     State = STATE_COMMAND;
@@ -263,6 +314,22 @@ InterpretCommand(
 
             case STATE_CONTEXT:
                 DPRINT("STATE_CONTEXT\n");
+
+                if (!CheckOsVersion(pTempSubContext->pfnOsVersionCheck))
+                {
+                    DPRINT("Context: Version check failed!\n");
+                    dwError = ERROR_CMD_NOT_FOUND;
+                    State = STATE_DONE;
+                    break;
+                }
+
+                if (((pTempSubContext->dwFlags & CMD_FLAG_LOCAL) && (g_pszMachine != NULL)) ||
+                    ((pTempSubContext->dwFlags & CMD_FLAG_ONLINE) && (g_bOnline == FALSE)))
+                {
+                    dwError = ERROR_CMD_NOT_FOUND;
+                    State = STATE_DONE;
+                    break;
+                }
 
                 if (pTempSubContext == pCurrentContext)
                 {
@@ -278,14 +345,14 @@ InterpretCommand(
                     DPRINT("Set current context\n");
                     pCurrentContext = pTempSubContext;
                     if (pCurrentContext->pfnConnectFn)
-                        dwError = pCurrentContext->pfnConnectFn(pszMachine);
+                        dwError = pCurrentContext->pfnConnectFn(g_pszMachine);
                     State = STATE_DONE;
                     break;
                 }
 
                 /* Check for help keywords */
-                if (((dwArgIndex + 1) <= (dwArgCount - 1)) &&
-                    ((_wcsicmp(argv[dwArgIndex + 1], L"?") == 0) || (_wcsicmp(argv[dwArgIndex + 1], L"help") == 0)))
+                if (((dwArgIndex + 1) <= (dwLocalArgCount - 1)) &&
+                    ((_wcsicmp(pLocalArgVector[dwArgIndex + 1], L"?") == 0) || (_wcsicmp(pLocalArgVector[dwArgIndex + 1], L"help") == 0)))
                 {
                     PrintContextHelp(pTempSubContext);
                     State = STATE_DONE;
@@ -314,15 +381,17 @@ InterpretCommand(
                 dwArgIndex = 0;
                 break;
 
-            case STATE_DONE:
-                DPRINT("STATE_DONE dwError %ld\n", dwError);
-                return dwError;
+            default:
+                break;
         }
     }
 
+    if ((pLocalArgVector != NULL) && (pLocalArgVector != argv))
+        HeapFree(GetProcessHeap(), 0, pLocalArgVector);
+
     /* Done */
-    return ERROR_SUCCESS;
-} 
+    return dwError;
+}
 
 
 /*
@@ -334,17 +403,21 @@ InterpretLine(
     _In_ LPWSTR pszInputLine)
 {
     LPWSTR args_vector[MAX_ARGS_COUNT];
-    DWORD dwArgCount = 0;
+    DWORD dwArgCount = 0, i, len;
     BOOL bWhiteSpace = TRUE;
     BOOL bDone = FALSE;
-    LPWSTR ptr;
+    BOOL bInQuotes = FALSE;
+    LPWSTR ptr, pStartQuote, pEndQuote;
 
     memset(args_vector, 0, sizeof(args_vector));
 
     ptr = pszInputLine;
     while (*ptr != 0)
     {
-        if (iswspace(*ptr) || *ptr == L'\n')
+        if (*ptr == L'\"')
+            bInQuotes = (bInQuotes) ? FALSE : TRUE;
+
+        if ((iswspace(*ptr) && (bInQuotes == FALSE)) || *ptr == L'\n')
         {
             *ptr = 0;
             bWhiteSpace = TRUE;
@@ -361,6 +434,22 @@ InterpretLine(
         }
 
         ptr++;
+    }
+
+    /* Remove quotation marks */
+    for (i = 0; i < dwArgCount; i++)
+    {
+        pStartQuote = wcschr(args_vector[i], L'\"');
+        if (pStartQuote)
+        {
+            pEndQuote = wcschr(pStartQuote + 1, L'\"');
+            if (pEndQuote)
+            {
+                len = pEndQuote - pStartQuote;
+                memmove(pStartQuote, pStartQuote + 1, (len - 1) * sizeof(WCHAR));
+                *(pEndQuote - 1) = UNICODE_NULL;
+            }
+        }
     }
 
     return InterpretCommand(args_vector, dwArgCount, &bDone);
@@ -386,11 +475,11 @@ InterpretInteractive(VOID)
 {
     WCHAR input_line[MAX_STRING_SIZE];
     LPWSTR args_vector[MAX_ARGS_COUNT];
-    DWORD dwArgCount = 0;
+    DWORD dwArgCount = 0, i, len;
     BOOL bWhiteSpace = TRUE;
     BOOL bDone = FALSE;
     BOOL bInQuotes = FALSE;
-    LPWSTR ptr;
+    LPWSTR ptr, pStartQuote, pEndQuote;
     DWORD dwError = ERROR_SUCCESS;
 
     for (;;)
@@ -399,8 +488,8 @@ InterpretInteractive(VOID)
         memset(args_vector, 0, sizeof(args_vector));
 
         /* Shown just before the input where the user places commands */
-        if (pszMachine)
-            ConPrintf(StdOut, L"[%s] ", pszMachine);
+        if (g_pszMachine)
+            ConPrintf(StdOut, L"[%s] ", g_pszMachine);
         PrintPrompt(pCurrentContext);
         ConPuts(StdOut, L">");
 
@@ -415,7 +504,7 @@ InterpretInteractive(VOID)
 
             if ((iswspace(*ptr) && (bInQuotes == FALSE)) || *ptr == L'\n')
             {
-                *ptr = 0;
+                *ptr = UNICODE_NULL;
                 bWhiteSpace = TRUE;
             }
             else
@@ -428,6 +517,22 @@ InterpretInteractive(VOID)
                 bWhiteSpace = FALSE;
             }
             ptr++;
+        }
+
+        /* Remove quotation marks */
+        for (i = 0; i < dwArgCount; i++)
+        {
+            pStartQuote = wcschr(args_vector[i], L'\"');
+            if (pStartQuote)
+            {
+                pEndQuote = wcschr(pStartQuote + 1, L'\"');
+                if (pEndQuote)
+                {
+                    len = pEndQuote - pStartQuote;
+                    memmove(pStartQuote, pStartQuote + 1, (len - 1) * sizeof(WCHAR));
+                    *(pEndQuote - 1) = UNICODE_NULL;
+                }
+            }
         }
 
         dwError = InterpretCommand(args_vector, dwArgCount, &bDone);

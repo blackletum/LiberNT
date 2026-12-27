@@ -20,11 +20,6 @@
 #include "minizip/ioapi.h"
 #include "minizip/iowin32.h"
 #include "minizip/unzip.h"
-extern "C" {
-    #include "minizip/ioapi.c"
-    #include "minizip/iowin32.c"
-    #include "minizip/unzip.c"
-}
 
 #define REGPATH_UNINSTALL L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall"
 
@@ -805,7 +800,7 @@ UninstallThread(LPVOID Parameter)
                     if (!DeleteFile(str))
                     {
                         err = GetLastError();
-                        if (err != ERROR_FILE_NOT_FOUND)
+                        if (err != ERROR_FILE_NOT_FOUND && err != ERROR_PATH_NOT_FOUND)
                         {
                             return ErrorBox(err);
                         }

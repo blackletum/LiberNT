@@ -2,7 +2,7 @@
  * PROJECT:     ReactOS Shell32
  * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
  * PURPOSE:     Korean resource file
- * TRANSLATORS: Copyright 2022 Luke Luo <njlyf2011@hotmail.com>
+ * TRANSLATORS: Copyright 2022 Luo Yufan <njlyf2011@hotmail.com>
  */
 
 LANGUAGE LANG_KOREAN, SUBLANG_DEFAULT
@@ -878,7 +878,7 @@ BEGIN
     IDS_PROGRAMS "Start Menu\\Programs"
     IDS_PERSONAL "내 문서"
     IDS_FAVORITES "Favorites"
-    IDS_STARTUP "Start Menu\\Programs\\StartUp"
+    IDS_STARTUP "Start Menu\\Programs\\Startup"
     IDS_RECENT "Recent"
     IDS_SENDTO "SendTo"
     IDS_STARTMENU "Start Menu"

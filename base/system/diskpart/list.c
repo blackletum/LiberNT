@@ -25,22 +25,22 @@ PrintSize(
 
     if (ullSize >= SIZE_10TB) /* 10 TB */
     {
-        ullSize = RoundingDivide(ullSize, SIZE_1TB);
+        ullSize = ullSize / SIZE_1TB;
         nUnitId = IDS_UNIT_TB;
     }
     else if (ullSize >= SIZE_10GB) /* 10 GB */
     {
-        ullSize = RoundingDivide(ullSize, SIZE_1GB);
+        ullSize = ullSize / SIZE_1GB;
         nUnitId = IDS_UNIT_GB;
     }
     else if (ullSize >= SIZE_10MB) /* 10 MB */
     {
-        ullSize = RoundingDivide(ullSize, SIZE_1MB);
+        ullSize = ullSize / SIZE_1MB;
         nUnitId = IDS_UNIT_MB;
     }
     else if (ullSize >= SIZE_10KB) /* 10 KB */
     {
-        ullSize = RoundingDivide(ullSize, SIZE_1KB);
+        ullSize = ullSize / SIZE_1KB;
         nUnitId = IDS_UNIT_KB;
     }
     else
@@ -52,7 +52,6 @@ PrintSize(
                 nUnitId,
                 szUnitBuffer, ARRAYSIZE(szUnitBuffer));
 
-    _swprintf(pszOutBuffer, L"%4I64u %-2s", ullSize, szUnitBuffer);
     StringCchPrintfW(pszOutBuffer,
                      ulOutBufferSize,
                      L"%4I64u %-2s", ullSize, szUnitBuffer);
@@ -261,8 +260,24 @@ ListPartition(
                 PartOffset = PartEntry->StartSector.QuadPart * CurrentDisk->BytesPerSector;
                 PrintSize(PartOffset, szOffsetBuffer, ARRAYSIZE(szOffsetBuffer));
 
+                if (IsContainerPartition(PartEntry->Mbr.PartitionType))
+                {
+                    nPartitionType = IDS_PARTITION_TYPE_EXTENDED;
+                }
+                else
+                {
+                    if (PartEntry->Mbr.PartitionType == PARTITION_MSFT_RECOVERY)
+                    {
+                        nPartitionType = IDS_PARTITION_TYPE_RECOVERY;
+                    }
+                    else
+                    {
+                        nPartitionType = IDS_PARTITION_TYPE_PRIMARY;
+                    }
+                }
+
                 LoadStringW(GetModuleHandle(NULL),
-                            IsContainerPartition(PartEntry->Mbr.PartitionType) ? IDS_PARTITION_TYPE_EXTENDED : IDS_PARTITION_TYPE_PRIMARY,
+                            nPartitionType,
                             szPartitionTypeBuffer, ARRAYSIZE(szPartitionTypeBuffer));
 
                 ConResPrintf(StdOut, IDS_LIST_PARTITION_FORMAT,
@@ -366,9 +381,15 @@ PrintVolume(
     _In_ PVOLENTRY VolumeEntry)
 {
     WCHAR szVolumeTypeBuffer[30];
+    WCHAR szStatusBuffer[16];
     WCHAR szInfoBuffer[16];
     WCHAR szSizeBuffer[8];
-    INT nVolumeType;
+    INT nVolumeType, nVolumeStatus;
+
+    if (VolumeEntry->VolumeType != VOLUME_TYPE_PARTITION)
+    {
+        UpdateVolumeInfo(VolumeEntry);
+    }
 
     switch (VolumeEntry->VolumeType)
     {
@@ -390,25 +411,50 @@ PrintVolume(
             break;
     }
 
+    switch (VolumeEntry->VolumeStatus)
+    {
+        case VOLUME_STATUS_HEALTHY:
+            nVolumeStatus = IDS_STATUS_VOLUME_HEALTHY;
+            break;
+
+        case VOLUME_STATUS_FAILED:
+            nVolumeStatus = IDS_STATUS_VOLUME_FAILED;
+            break;
+
+        case VOLUME_STATUS_NO_MEDIA:
+            nVolumeStatus = IDS_STATUS_VOLUME_NO_MEDIA;
+            break;
+
+        case VOLUME_STATUS_REBUILD:
+            nVolumeStatus = IDS_STATUS_VOLUME_REBUILD;
+            break;
+
+        case VOLUME_STATUS_UNUSABLE:
+        default:
+            nVolumeType = IDS_STATUS_VOLUME_UNUSABLE;
+            break;
+    }
+
     LoadStringW(GetModuleHandle(NULL), nVolumeType, szVolumeTypeBuffer, ARRAYSIZE(szVolumeTypeBuffer));
+    LoadStringW(GetModuleHandle(NULL), nVolumeStatus, szStatusBuffer, ARRAYSIZE(szStatusBuffer));
 
     PrintSize(VolumeEntry->Size.QuadPart, szSizeBuffer, ARRAYSIZE(szSizeBuffer));
 
     szInfoBuffer[0] = UNICODE_NULL;
     if (VolumeEntry->IsSystem)
-        LoadStringW(GetModuleHandle(NULL), IDS_INFO_SYSTEM, szInfoBuffer, ARRAYSIZE(szInfoBuffer));
+        LoadStringW(GetModuleHandle(NULL), IDS_INFO_VOLUME_SYSTEM, szInfoBuffer, ARRAYSIZE(szInfoBuffer));
     else if (VolumeEntry->IsBoot)
-        LoadStringW(GetModuleHandle(NULL), IDS_INFO_BOOT, szInfoBuffer, ARRAYSIZE(szInfoBuffer));
+        LoadStringW(GetModuleHandle(NULL), IDS_INFO_VOLUME_BOOT, szInfoBuffer, ARRAYSIZE(szInfoBuffer));
 
     ConResPrintf(StdOut, IDS_LIST_VOLUME_FORMAT,
                  (CurrentVolume == VolumeEntry) ? L'*' : L' ',
                  VolumeEntry->VolumeNumber,
-                 VolumeEntry->DriveLetter,
+                 (VolumeEntry->DriveLetter != UNICODE_NULL) ? VolumeEntry->DriveLetter : L' ',
                  (VolumeEntry->pszLabel) ? VolumeEntry->pszLabel : L"",
                  (VolumeEntry->pszFilesystem) ? VolumeEntry->pszFilesystem : L"",
                  szVolumeTypeBuffer,
                  szSizeBuffer,
-                 L"",
+                 szStatusBuffer,
                  szInfoBuffer);
 }
 

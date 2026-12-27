@@ -128,16 +128,16 @@ static uacpi_status map_one(
 
         ret = uacpi_map_gas_noalloc(gas, &mapping->mappings[idx]);
     } else {
+        struct acpi_gas temp_gas = { 0 };
+
         if (idx != 0) {
             mapping->states[idx] = REGISTER_MAPPING_STATE_NOT_NEEDED;
             return ret;
         }
 
-        struct acpi_gas temp_gas = {
-            .address_space_id = UACPI_ADDRESS_SPACE_SYSTEM_IO,
-            .address = *(uacpi_u32*)spec->accessors[0],
-            .register_bit_width = spec->access_width * 8,
-        };
+        temp_gas.address_space_id = UACPI_ADDRESS_SPACE_SYSTEM_IO;
+        temp_gas.address = *(uacpi_u32*)spec->accessors[0];
+        temp_gas.register_bit_width = spec->access_width * 8;
 
         ret = uacpi_map_gas_noalloc(&temp_gas, &mapping->mappings[idx]);
     }
@@ -545,7 +545,7 @@ uacpi_status uacpi_write_register_field(
 
     flags = uacpi_kernel_lock_spinlock(g_reg_lock);
 
-    if (reg->kind == REGISTER_ACCESS_KIND_WRITE_TO_CLEAR) {
+    if (reg->access_kind == REGISTER_ACCESS_KIND_WRITE_TO_CLEAR) {
         if (in_value == 0) {
             ret = UACPI_STATUS_OK;
             goto out;

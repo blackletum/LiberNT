@@ -521,18 +521,21 @@ IopInitializeDriverModule(
     }
 
     /* Create the driver object */
-    ULONG ObjectSize = sizeof(DRIVER_OBJECT) + sizeof(EXTENDED_DRIVER_EXTENSION);
-    OBJECT_ATTRIBUTES objAttrs;
-    PDRIVER_OBJECT driverObject;
-    InitializeObjectAttributes(&objAttrs,
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    InitializeObjectAttributes(&ObjectAttributes,
                                &DriverName,
-                               OBJ_PERMANENT | OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE,
+                               OBJ_PERMANENT | OBJ_KERNEL_HANDLE,
                                NULL,
                                NULL);
 
+    /* Honor the internal I/O System case (in)sensitivity */
+    if (IopCaseInsensitive) ObjectAttributes.Attributes |= OBJ_CASE_INSENSITIVE;
+
+    PDRIVER_OBJECT driverObject;
+    ULONG ObjectSize = sizeof(DRIVER_OBJECT) + sizeof(EXTENDED_DRIVER_EXTENSION);
     Status = ObCreateObject(KernelMode,
                             IoDriverObjectType,
-                            &objAttrs,
+                            &ObjectAttributes,
                             KernelMode,
                             NULL,
                             ObjectSize,
@@ -905,6 +908,9 @@ IopInitializeBuiltinDriver(IN PLDR_DATA_TABLE_ENTRY BootLdrEntry)
         }
     }
     ASSERT(NextEntry != &PsLoadedModuleList);
+
+    /* Apply the kernel shims to the driver */
+    KseDriverLoadImage(LdrEntry);
 
     /*
      * Initialize the driver
@@ -1734,6 +1740,9 @@ try_again:
         ObDereferenceObject(DriverObject);
         return Status;
     }
+
+    /* Give the Kernel Shim Engine a chance to hook the driver callbacks */
+    KseShimDriverIoCallbacks(DriverObject);
 
     /* Windows does this fixup, keep it for compatibility */
     for (i = 0; i <= IRP_MJ_MAXIMUM_FUNCTION; i++)

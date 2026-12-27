@@ -2,7 +2,7 @@
  * PROJECT:     ReactOS ATA Bus Driver
  * LICENSE:     MIT (https://spdx.org/licenses/MIT)
  * PURPOSE:     ACPI interface with SATA ports, IDE controllers and drives
- * COPYRIGHT:   Copyright 2026 <di.sean@protonmail.com>
+ * COPYRIGHT:   Copyright 2026 Dmitry Borisov <di.sean@protonmail.com>
  */
 
 /* INCLUDES *******************************************************************/
@@ -28,9 +28,24 @@ AtaAcpiEvaluateObject(
     KEVENT Event;
     NTSTATUS Status;
     PDEVICE_OBJECT TopDeviceObject;
+    PVOID SystemBuffer;
+    ULONG SystemBufferLength;
 
     /* Get the ACPI bus filter device for this DO */
     TopDeviceObject = IoGetAttachedDeviceReference(DeviceObject);
+
+    /* METHOD_BUFFERED returns the result in place, so the buffer must fit both directions */
+    SystemBufferLength = InputBufferLength;
+    if (OutputBuffer != NULL)
+        SystemBufferLength = max(SystemBufferLength, OutputBufferLength);
+
+    SystemBuffer = ExAllocatePoolZero(NonPagedPool, SystemBufferLength, TAG_PCIIDEX);
+    if (!SystemBuffer)
+    {
+        Status = STATUS_INSUFFICIENT_RESOURCES;
+        goto Exit;
+    }
+    RtlCopyMemory(SystemBuffer, InputBuffer, InputBufferLength);
 
     /*
      * We could be called at DISPATCH_LEVEL,
@@ -42,7 +57,7 @@ AtaAcpiEvaluateObject(
         Status = STATUS_INSUFFICIENT_RESOURCES;
         goto Exit;
     }
-    Irp->AssociatedIrp.SystemBuffer = InputBuffer;
+    Irp->AssociatedIrp.SystemBuffer = SystemBuffer;
     Irp->UserBuffer = OutputBuffer;
     Irp->Flags |= IRP_BUFFERED_IO | IRP_INPUT_OPERATION;
     Irp->IoStatus.Status = STATUS_NOT_SUPPORTED;
@@ -50,7 +65,8 @@ AtaAcpiEvaluateObject(
     /*
      * Submit an asynchronous evaluation request.
      * Note that _STM should be evaluated while the device queue has been paused,
-     * so we must not cause *any* page faults and use IOCTL_ACPI_EVAL_METHOD.
+     * so we must not cause *any* page faults.
+     * Hence IOCTL_ACPI_EVAL_METHOD is not applicable to us.
      * AtaAcpiEvaluateObject() also has to be non-pageable.
      */
     IoStack = IoGetNextIrpStackLocation(Irp);
@@ -74,7 +90,10 @@ AtaAcpiEvaluateObject(
         Status = Irp->IoStatus.Status;
     }
 
-    RtlCopyMemory(OutputBuffer, InputBuffer, min(Irp->IoStatus.Information, OutputBufferLength));
+    if (OutputBuffer)
+        RtlCopyMemory(OutputBuffer, SystemBuffer, min(Irp->IoStatus.Information, OutputBufferLength));
+
+    IoFreeIrp(Irp);
 
     if (OutputBuffer && NT_SUCCESS(Status))
     {
@@ -90,6 +109,9 @@ AtaAcpiEvaluateObject(
     }
 
 Exit:
+    if (SystemBuffer)
+        ExFreePoolWithTag(SystemBuffer, TAG_PCIIDEX);
+
     ObDereferenceObject(TopDeviceObject);
     return Status;
 }

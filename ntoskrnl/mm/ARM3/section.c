@@ -209,8 +209,15 @@ MiMakeProtectionMask(IN ULONG Protect)
         /* Don't allow on no-access pages */
         if (ProtectMask == MM_NOACCESS) return MM_INVALID_PROTECTION;
 
-        /* This actually turns on write-combine in this scenario! */
-        ProtectMask |= MM_NOACCESS;
+        /* Select write-combining, or safely fall back if PAT is unavailable. */
+#if defined(_M_IX86)
+        if (KeFeatureBits & KF_PAT)
+            ProtectMask |= MM_WRITECOMBINE;
+        else
+            ProtectMask |= MM_NOCACHE;
+#else
+        ProtectMask |= MM_WRITECOMBINE;
+#endif
     }
 
     /* Return the final MM PTE protection mask */
@@ -1176,6 +1183,9 @@ MiMapViewOfDataSection(
     ULONG Granularity = MM_VIRTMEM_GRANULARITY;
 
     DPRINT("Mapping ARM3 data section\n");
+
+    /* Check for invalid inherit disposition */
+    ASSERT((InheritDisposition >= ViewShare) && (InheritDisposition <= ViewUnmap));
 
     /* Get the segment for this section */
     Segment = ControlArea->Segment;
@@ -2553,7 +2563,11 @@ MmMapViewOfArm3Section(
     ULONG ProtectionMask;
     NTSTATUS Status;
     ULONG64 CalculatedViewSize;
+
     PAGED_CODE();
+
+    /* Check for invalid inherit disposition */
+    // Let MiMapViewOfDataSection() check InheritDisposition value.
 
     /* Get the segment and control area */
     Section = (PSECTION)SectionObject;
@@ -3291,9 +3305,9 @@ NtMapViewOfSection(
 #endif
 
     /* Check for invalid inherit disposition */
-    if ((InheritDisposition > ViewUnmap) || (InheritDisposition < ViewShare))
+    if ((InheritDisposition < ViewShare) || (InheritDisposition > ViewUnmap))
     {
-        DPRINT1("Invalid inherit disposition\n");
+        DPRINT1("Invalid inherit disposition: %d\n", InheritDisposition);
         return STATUS_INVALID_PARAMETER_8;
     }
 

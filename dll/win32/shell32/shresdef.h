@@ -27,8 +27,6 @@
 #define IDA_DESKBROWSER 3
 
 /* Bitmaps */
-#define IDB_REACTOS                 131
-#define IDB_LINEBAR                 138
 #define IDB_SHELL_IEXPLORE_LG       204
 #define IDB_SHELL_IEXPLORE_LG_HOT   205
 #define IDB_SHELL_IEXPLORE_SM       206
@@ -591,7 +589,7 @@
 #define IDD_LOG_OFF_FANCY        600
 
 /* Icons */
-#define IDI_SHELL_DOCUMENT           1
+#define IDI_SHELL_FILE               1
 #define IDI_SHELL_RICH_TEXT          2
 #define IDI_SHELL_EXE                3
 #define IDI_SHELL_FOLDER             4
@@ -961,3 +959,5 @@
 #define IDR_RECYCLEBINCLEANER   162
 #define IDR_EXPLORER            163
 #define IDR_SYSTEMFILEASSOC     164
+#define IDR_SHELLLIBRARY        165
+#define IDR_USEREVENTTIMER      166

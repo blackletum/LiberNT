@@ -28,6 +28,8 @@
 
 #define NDIS_TAG 'SIDN' // "NDIS"
 
+#define TAG_CONFIG 'FCDN'
+
 #define MIN(value1, value2) \
     ((value1 < value2)? value1 : value2)
 
@@ -55,6 +57,11 @@ VOID
 NTAPI
 ExGetCurrentProcessorCpuUsage(
     PULONG CpuUsage);
+
+
+NTSTATUS
+NdisQueryPciBusInterface(
+    IN PLOGICAL_ADAPTER Adapter);
 
 /* portability fixes */
 #ifdef _M_AMD64

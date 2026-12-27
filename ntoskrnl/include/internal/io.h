@@ -414,11 +414,11 @@ typedef struct _DRIVER_INFORMATION
 //
 typedef struct _IO_BUS_TYPE_GUID_LIST
 {
-    ULONG GuidCount;
     FAST_MUTEX Lock;
-    GUID Guids[1];
+    ULONG AllocatedCount;
+    ULONG GuidCount;
+    PGUID Guids;
 } IO_BUS_TYPE_GUID_LIST, *PIO_BUS_TYPE_GUID_LIST;
-extern PIO_BUS_TYPE_GUID_LIST IopBusTypeGuidList;
 
 //
 // Shutdown entry for registed devices
@@ -672,6 +672,14 @@ NTSTATUS
 IopQueueDeviceInstallEvent(
     _In_ const GUID *Guid,
     _In_ PUNICODE_STRING DeviceId);
+
+NTSTATUS
+IopQueueDevicePropertyChangeEvent(
+    _In_ PCUNICODE_STRING DeviceId);
+
+ULONG
+IopGetDeviceNodeStatus(
+    _In_ PDEVICE_NODE DeviceNode);
 
 NTSTATUS
 NTAPI
@@ -1193,7 +1201,8 @@ IopGetSetSecurityObject(
     IN OUT PULONG BufferLength,
     OUT PSECURITY_DESCRIPTOR *OldSecurityDescriptor,
     IN POOL_TYPE PoolType,
-    IN OUT PGENERIC_MAPPING GenericMapping
+    IN OUT PGENERIC_MAPPING GenericMapping,
+    IN KPROCESSOR_MODE AccessMode
 );
 
 NTSTATUS
@@ -1225,8 +1234,8 @@ IopCloseFile(
     IN PEPROCESS Process OPTIONAL,
     IN PVOID Object,
     IN ACCESS_MASK GrantedAccess,
-    IN ULONG ProcessHandleCount,
-    IN ULONG SystemHandleCount
+    IN ULONG_PTR ProcessHandleCount,
+    IN ULONG_PTR SystemHandleCount
 );
 
 NTSTATUS
@@ -1384,6 +1393,26 @@ PiNotifyTargetDeviceChange(
     _In_opt_ PTARGET_DEVICE_CUSTOM_NOTIFICATION CustomNotification);
 
 //
+// Device interface registry
+//
+NTSTATUS
+IopOpenDeviceInterfaceKeys(
+    _In_ PCUNICODE_STRING SymbolicLinkName,
+    _In_ ACCESS_MASK DesiredAccess,
+    _Out_opt_ PHANDLE DeviceKey,
+    _Out_opt_ PHANDLE InstanceKey);
+
+//
+// PnP property store
+//
+extern ERESOURCE PpRegistryDeviceResource;
+
+CODE_SEG("PAGE")
+VOID
+PiPropReleaseDevice(
+    _In_ PDEVICE_OBJECT DeviceObject);
+
+//
 // PnP IRPs
 //
 NTSTATUS
@@ -1436,6 +1465,7 @@ extern POBJECT_TYPE IoCompletionType;
 extern PDEVICE_NODE IopRootDeviceNode;
 extern KSPIN_LOCK IopDeviceTreeLock;
 extern ULONG IopTraceLevel;
+extern ULONG IopCaseInsensitive;
 extern GENERAL_LOOKASIDE IopMdlLookasideList;
 extern GENERIC_MAPPING IopCompletionMapping;
 extern GENERIC_MAPPING IopFileMapping;
@@ -1445,7 +1475,7 @@ extern LIST_ENTRY IopErrorLogListHead;
 extern ULONG IopAutoReboot;
 extern ULONG IopNumTriageDumpDataBlocks;
 extern PVOID IopTriageDumpDataBlocks[64];
-extern PIO_BUS_TYPE_GUID_LIST PnpBusTypeGuidList;
+extern IO_BUS_TYPE_GUID_LIST PnpBusTypeGuidList;
 extern PDRIVER_OBJECT IopRootDriverObject;
 extern KSPIN_LOCK IopDeviceActionLock;
 extern LIST_ENTRY IopDeviceActionRequestList;

@@ -33,10 +33,12 @@ GENERIC_MAPPING PspThreadMapping =
 {
     STANDARD_RIGHTS_READ    | THREAD_GET_CONTEXT      | THREAD_QUERY_INFORMATION,
     STANDARD_RIGHTS_WRITE   | THREAD_TERMINATE        | THREAD_SUSPEND_RESUME    |
-    THREAD_ALERT            | THREAD_SET_INFORMATION  | THREAD_SET_CONTEXT,
-    STANDARD_RIGHTS_EXECUTE | SYNCHRONIZE,
+    THREAD_ALERT            | THREAD_SET_INFORMATION  | THREAD_SET_CONTEXT       | THREAD_SET_LIMITED_INFORMATION,
+    STANDARD_RIGHTS_EXECUTE | SYNCHRONIZE             | THREAD_QUERY_LIMITED_INFORMATION,
     THREAD_ALL_ACCESS
 };
+
+ULONG PsEmbeddedNTMask;
 
 PVOID PspSystemDllBase;
 PVOID PspSystemDllSection;
@@ -193,6 +195,15 @@ PsLocateSystemDll(VOID)
     ULONG_PTR HardErrorParameters;
     ULONG HardErrorResponse;
 
+    /* If we are in KernelOnlyConfiguration for Embedded-NT mode,
+     * don't load NTDLL, since no user-mode is needed */
+#ifdef __REACTOS__ // ReactOS: For now, allow kernel-only config for all ReactOS flavours.
+    if (PsEmbeddedNTMask & 1)
+#else
+    if (ExVerifySuite(EmbeddedNT) && (PsEmbeddedNTMask & 1))
+#endif
+        return STATUS_SUCCESS;
+
     /* Locate and open NTDLL to determine ImageBase and LdrStartup */
     InitializeObjectAttributes(&ObjectAttributes,
                                &PsNtDllPathName,
@@ -273,6 +284,11 @@ NTAPI
 PspInitializeSystemDll(VOID)
 {
     NTSTATUS Status;
+
+    /* We may have no system dll loaded, only if we are
+     * in KernelOnlyConfiguration for Embedded-NT mode */
+    if (!PspSystemDllBase)
+        return (PsEmbeddedNTMask & 1) ? STATUS_SUCCESS : STATUS_DLL_NOT_FOUND;
 
     /* Get user-mode startup thunk */
     Status = PspLookupSystemDllEntryPoint("LdrInitializeThunk",
@@ -415,6 +431,7 @@ PspInitPhase0(IN PLOADER_PARAMETER_BLOCK LoaderBlock)
     ObjectTypeInitializer.DefaultNonPagedPoolCharge = sizeof(EPROCESS);
     ObjectTypeInitializer.GenericMapping = PspProcessMapping;
     ObjectTypeInitializer.ValidAccessMask = PROCESS_ALL_ACCESS;
+    ObjectTypeInitializer.OpenProcedure = NULL;
     ObjectTypeInitializer.DeleteProcedure = PspDeleteProcess;
     ObCreateObjectType(&Name, &ObjectTypeInitializer, NULL, &PsProcessType);
 
@@ -424,6 +441,7 @@ PspInitPhase0(IN PLOADER_PARAMETER_BLOCK LoaderBlock)
     ObjectTypeInitializer.DefaultNonPagedPoolCharge = sizeof(ETHREAD);
     ObjectTypeInitializer.GenericMapping = PspThreadMapping;
     ObjectTypeInitializer.ValidAccessMask = THREAD_ALL_ACCESS;
+    ObjectTypeInitializer.OpenProcedure = PspThreadOpen;
     ObjectTypeInitializer.DeleteProcedure = PspDeleteThread;
     ObCreateObjectType(&Name, &ObjectTypeInitializer, NULL, &PsThreadType);
 
@@ -434,6 +452,8 @@ PspInitPhase0(IN PLOADER_PARAMETER_BLOCK LoaderBlock)
     ObjectTypeInitializer.GenericMapping = PspJobMapping;
     ObjectTypeInitializer.InvalidAttributes = 0;
     ObjectTypeInitializer.ValidAccessMask = JOB_OBJECT_ALL_ACCESS;
+    ObjectTypeInitializer.OpenProcedure = NULL;
+    ObjectTypeInitializer.CloseProcedure = PspCloseJob;
     ObjectTypeInitializer.DeleteProcedure = PspDeleteJob;
     ObCreateObjectType(&Name, &ObjectTypeInitializer, NULL, &PsJobType);
 

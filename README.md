@@ -7,8 +7,8 @@
 ---
 
 <p align=center>
-  <a href="https://reactos.org/project-news/reactos-0415-released/">
-    <img alt="ReactOS 0.4.15 Release" src="https://img.shields.io/badge/release-0.4.15-0688CB.svg"></a>
+  <a href="https://reactos.org/project-news/reactos-0416-released/">
+    <img alt="ReactOS 0.4.16 Release" src="https://img.shields.io/badge/release-0.4.16-0688CB.svg"></a>
   <a href="https://reactos.org/download/">
     <img alt="Download ReactOS" src="https://img.shields.io/badge/download-latest-0688CB.svg"></a>
   <a href="https://sourceforge.net/projects/reactos/">
@@ -89,6 +89,8 @@ __NOTE:__ The bug tracker is _not_ for discussions. Please use our [official cha
 We are always looking for developers! Check [how to contribute](CONTRIBUTING.md) if you are willing to participate.
 
 __Legal notice__: If you have seen proprietary Microsoft Windows source code (including but not limited to the leaked Windows NT 3.5, NT 4, 2000 source code and the Windows Research Kernel), your contribution won't be accepted because of potential copyright violation.
+
+__AI tools__: Write PR descriptions and commit messages yourself, and label any other AI-generated text. See [details](CONTRIBUTING.md#ai-generated-communication).
 
 Try out cloud-based ReactOS development using Gitpod and Docker:
 

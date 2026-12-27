@@ -21,16 +21,58 @@ void _changestack(VOID);
 
 /* FUNCTIONS ******************************************************************/
 
+static
+PCSTR
+UefiGetCommandLine(
+    _In_ EFI_HANDLE ImageHandle,
+    _In_ EFI_SYSTEM_TABLE *SystemTable)
+{
+    static CHAR CommandLine[512];
+    EFI_GUID LoadedImageGuid = EFI_LOADED_IMAGE_PROTOCOL_GUID;
+    EFI_LOADED_IMAGE_PROTOCOL *LoadedImage;
+    const CHAR16 *Options;
+    EFI_STATUS Status;
+    ULONG Length, Index;
+
+    Status = SystemTable->BootServices->HandleProtocol(ImageHandle,
+                                                       &LoadedImageGuid,
+                                                       (VOID**)&LoadedImage);
+    if (EFI_ERROR(Status) || (LoadedImage->LoadOptions == NULL))
+        return CommandLine;
+
+    Options = LoadedImage->LoadOptions;
+    Length = min(LoadedImage->LoadOptionsSize / sizeof(CHAR16),
+                 RTL_NUMBER_OF(CommandLine) - 1);
+
+    for (Index = 0; (Index < Length) && (Options[Index] != UNICODE_NULL); ++Index)
+    {
+        /* Boot entries may carry binary data here, ignore it */
+        if ((Options[Index] != L'\t') && ((Options[Index] < L' ') || (Options[Index] > L'~')))
+        {
+            Index = 0;
+            break;
+        }
+
+        /* Poor man's ANSI conversion */
+        CommandLine[Index] = (CHAR)Options[Index];
+    }
+    CommandLine[Index] = ANSI_NULL;
+
+    return CommandLine;
+}
+
 EFI_STATUS
 EfiEntry(
     _In_ EFI_HANDLE ImageHandle,
     _In_ EFI_SYSTEM_TABLE *SystemTable)
 {
-    PCSTR CmdLine = ""; // FIXME: Determine a command-line from UEFI boot options
+    PCSTR CmdLine;
 
     SystemTable->ConOut->OutputString(SystemTable->ConOut, L"UEFI EntryPoint: Starting freeldr from UEFI");
     GlobalImageHandle = ImageHandle;
     GlobalSystemTable = SystemTable;
+
+    CmdLine = UefiGetCommandLine(ImageHandle, SystemTable);
 
     /* Load the default settings from the command-line */
     LoadSettings(CmdLine);
@@ -71,7 +113,17 @@ EfiEntry(
     }
 
     /* 0x32000 is what UEFI defines, but we can go smaller if we want */
-    BasicStack = (PVOID)((ULONG_PTR)0x32000 + (ULONG_PTR)MmAllocateMemoryWithType(0x32000, LoaderOsloaderStack));
+    SIZE_T StackSize = 0x32000;
+    PVOID AllocatedStackMem = MmAllocateMemoryWithType(StackSize, LoaderOsloaderStack);
+
+    if (!AllocatedStackMem)
+    {
+        UiMessageBoxCritical("Unable to allocate OS loader stack.");
+        goto Quit;
+    }
+
+    /* Stacks grow downward so set the initial stack pointer to the top of the allocated region */
+    BasicStack = (PVOID)((ULONG_PTR)AllocatedStackMem + StackSize);
     _changestack();
 
 Quit:
@@ -94,15 +146,30 @@ ExecuteLoaderCleanly(PVOID PreviousStack)
     UNREACHABLE;
 }
 
-#ifndef _M_ARM
 DECLSPEC_NORETURN
 VOID __cdecl Reboot(VOID)
 {
-    //TODO: Replace with a true firmware reboot eventually
-    WARN("Something has gone wrong - halting FreeLoader\n");
+    WARN("Performing cold reset\n");
+
+    if (GlobalSystemTable && GlobalSystemTable->RuntimeServices)
+    {
+        /* Attempt a native firmware cold reset */
+        GlobalSystemTable->RuntimeServices->ResetSystem(
+            EfiResetCold,
+            EFI_SUCCESS,
+            0,
+            NULL
+        );
+    }
+
+    /* Fallback dead-loop if runtime services are missing or fail to respond */
     for (;;)
     {
+#if defined(_M_IX86) || defined(_M_AMD64)
+        __halt();
+#else
+        /* Fallback placeholder loop for other platforms */
         NOTHING;
+#endif
     }
 }
-#endif

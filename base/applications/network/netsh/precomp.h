@@ -80,6 +80,7 @@ typedef struct _COMMAND_ENTRY
     DWORD dwShortCmdHelpToken;
     DWORD dwCmdHlpToken;
     DWORD dwFlags;
+    PNS_OSVERSIONCHECK pfnOsVersionCheck;
 } COMMAND_ENTRY, *PCOMMAND_ENTRY;
 
 typedef struct _COMMAND_GROUP
@@ -90,6 +91,7 @@ typedef struct _COMMAND_GROUP
     PWSTR pwszCmdGroupToken;
     DWORD dwShortCmdHelpToken;
     DWORD dwFlags;
+    PNS_OSVERSIONCHECK pfnOsVersionCheck;
 
     PCOMMAND_ENTRY pCommandListHead;
     PCOMMAND_ENTRY pCommandListTail;
@@ -107,9 +109,11 @@ typedef struct _CONTEXT_ENTRY
     GUID Guid;
     HMODULE hModule;
     ULONG ulPriority;
+    DWORD dwFlags;
     PNS_CONTEXT_COMMIT_FN pfnCommitFn;
     PNS_CONTEXT_DUMP_FN pfnDumpFn;
     PNS_CONTEXT_CONNECT_FN pfnConnectFn;
+    PNS_OSVERSIONCHECK pfnOsVersionCheck;
 
     PCOMMAND_ENTRY pCommandListHead;
     PCOMMAND_ENTRY pCommandListTail;
@@ -121,6 +125,15 @@ typedef struct _CONTEXT_ENTRY
     struct _CONTEXT_ENTRY *pSubContextTail;
 } CONTEXT_ENTRY, *PCONTEXT_ENTRY;
 
+typedef struct _ALIAS_ENTRY
+{
+    struct _ALIAS_ENTRY *pPrev;
+    struct _ALIAS_ENTRY *pNext;
+
+    PWSTR pszAliasName;
+    DWORD dwAliasVector;
+    PWSTR *pAliasVector;
+} ALIAS_ENTRY, *PALIAS_ENTRY;
 
 /* GLOBAL VARIABLES ***********************************************************/
 
@@ -130,7 +143,17 @@ extern PCONTEXT_ENTRY pCurrentContext;
 extern PHELPER_ENTRY pHelperListHead;
 
 extern HMODULE g_hModule;
-extern PWSTR pszMachine;
+extern PWSTR g_pszMachine;
+extern BOOL g_bOnline;
+
+extern UINT  VersionInfoArchitecture;
+extern UINT  VersionInfoOsProductSuite;
+extern UINT  VersionInfoOsType;
+extern WCHAR VersionInfoVersion[MAX_PATH];
+extern WCHAR VersionInfoBuildNumber[MAX_PATH];
+extern WCHAR VersionInfoServicePackMajorVersion[MAX_PATH];
+extern WCHAR VersionInfoServicePackMinorVersion[MAX_PATH];
+
 
 /* PROTOTYPES *****************************************************************/
 
@@ -141,6 +164,10 @@ InitAliases(VOID);
 
 VOID
 DestroyAliases(VOID);
+
+PALIAS_ENTRY
+GetAliasEntry(
+    PWSTR pszAliasName);
 
 DWORD
 WINAPI
@@ -186,6 +213,10 @@ CleanupContext(VOID);
 PCONTEXT_ENTRY
 FindContextByGuid(
     _In_ const GUID *pGuid);
+
+BOOL
+IsRootContextCommand(
+    _In_ LPCWSTR pwszCmdToken);
 
 /* help.c */
 
@@ -257,6 +288,12 @@ ShowHelperCommand(
 /* interpreter.c */
 
 DWORD
+InterpretCommand(
+    _In_ LPWSTR *argv,
+    _In_ DWORD argc,
+    _Inout_ PBOOL bDone);
+
+DWORD
 InterpretLine(
     _In_ LPWSTR pszFileName);
 
@@ -273,3 +310,12 @@ LPWSTR
 MergeStrings(
     _In_ LPWSTR pszStringArray[],
     _In_ UINT nCount);
+
+/* wmi.c */
+
+BOOL
+CheckOsVersion(
+    _In_ PNS_OSVERSIONCHECK pfnOsVersionCheck);
+
+HRESULT
+GetWmiVersionInfo(VOID);

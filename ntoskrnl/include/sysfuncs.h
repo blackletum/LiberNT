@@ -1,3 +1,4 @@
+#ifndef SYSFUNCS_NT6_ONLY
     SVC_(AcceptConnectPort, 6)
     SVC_(AccessCheck, 8)
     SVC_(AccessCheckAndAuditAlarm, 11)
@@ -294,3 +295,14 @@
     SVC_(QueryPortInformationProcess, 0)
     SVC_(GetCurrentProcessorNumber, 0)
     SVC_(WaitForMultipleObjects32, 5)
+#endif // SYSFUNCS_NT6_ONLY
+
+#ifndef SYSFUNCS_NT5_ONLY
+    SVC_(GetCurrentProcessorNumberEx, 1)
+    SVC_(GetNextProcess, 5)
+    SVC_(GetNextThread, 6)
+    SVC_(InitializeNlsFiles, 4)
+    SVC_(GetNlsSectionPtr, 5)
+    SVC_(CancelIoFileEx, 3)
+    SVC_(QueryLicenseValue, 5)
+#endif

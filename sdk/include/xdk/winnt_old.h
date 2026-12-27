@@ -392,7 +392,11 @@
 #define THREAD_IMPERSONATE    256
 #define THREAD_DIRECT_IMPERSONATION    0x200
 #define THREAD_QUERY_LIMITED_INFORMATION 0x0800
+#if (NTDDI_VERSION >= NTDDI_VISTA)
+#define THREAD_ALL_ACCESS (STANDARD_RIGHTS_REQUIRED|SYNCHRONIZE|0xFFFF)
+#else
 #define THREAD_ALL_ACCESS (STANDARD_RIGHTS_REQUIRED|SYNCHRONIZE|0x3FF)
+#endif
 #define MUTANT_QUERY_STATE    0x0001
 #define MUTANT_ALL_ACCESS    (STANDARD_RIGHTS_REQUIRED|SYNCHRONIZE|MUTANT_QUERY_STATE)
 #define TIMER_QUERY_STATE    0x0001
@@ -637,6 +641,7 @@
 #define IMAGE_FILE_UP_SYSTEM_ONLY    16384
 #define IMAGE_FILE_BYTES_REVERSED_HI    32768
 #define IMAGE_FILE_MACHINE_UNKNOWN    0
+#define IMAGE_FILE_MACHINE_TARGET_HOST       0x0001 
 
 #define IMAGE_FILE_MACHINE_AM33       0x1d3
 #define IMAGE_FILE_MACHINE_AMD64      0x8664
@@ -2248,6 +2253,7 @@ typedef struct _DISPATCHER_CONTEXT
 #define CONTEXT_DEBUG_REGISTERS (CONTEXT_ARM64 | 0x8L)
 #define CONTEXT_X18 (CONTEXT_ARM64 | 0x10L)
 #define CONTEXT_FULL (CONTEXT_CONTROL | CONTEXT_INTEGER | CONTEXT_FLOATING_POINT)
+#define CONTEXT_ALL (CONTEXT_FULL | CONTEXT_DEBUG_REGISTERS | CONTEXT_X18)
 
 
 #define EXCEPTION_READ_FAULT    0
@@ -2268,7 +2274,7 @@ typedef union NEON128 {
 #define ARM64_MAX_BREAKPOINTS 8
 #define ARM64_MAX_WATCHPOINTS 2
 
-typedef struct _CONTEXT {
+typedef struct DECLSPEC_ALIGN(16) _CONTEXT {
 
     //
     // Control flags.
@@ -2358,6 +2364,30 @@ typedef struct _DISPATCHER_CONTEXT {
     BOOLEAN ControlPcIsUnwound;
     PBYTE  NonVolatileRegisters;
 } DISPATCHER_CONTEXT, *PDISPATCHER_CONTEXT;
+
+typedef struct _KNONVOLATILE_CONTEXT_POINTERS_ARM64 {
+    PDWORD64 X19;
+    PDWORD64 X20;
+    PDWORD64 X21;
+    PDWORD64 X22;
+    PDWORD64 X23;
+    PDWORD64 X24;
+    PDWORD64 X25;
+    PDWORD64 X26;
+    PDWORD64 X27;
+    PDWORD64 X28;
+    PDWORD64 Fp;
+    PDWORD64 Lr;
+    PDWORD64 D8;
+    PDWORD64 D9;
+    PDWORD64 D10;
+    PDWORD64 D11;
+    PDWORD64 D12;
+    PDWORD64 D13;
+    PDWORD64 D14;
+    PDWORD64 D15;
+} KNONVOLATILE_CONTEXT_POINTERS_ARM64, *PKNONVOLATILE_CONTEXT_POINTERS_ARM64;
+typedef KNONVOLATILE_CONTEXT_POINTERS_ARM64 KNONVOLATILE_CONTEXT_POINTERS, *PKNONVOLATILE_CONTEXT_POINTERS;
 #else
 #error "undefined processor type"
 #endif
@@ -3958,6 +3988,7 @@ typedef union _FILE_SEGMENT_ELEMENT {
 #define JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE          0x2000
 
 /* JOBOBJECT_BASIC_UI_RESTRICTIONS.UIRestrictionsClass constants */
+#define JOB_OBJECT_UILIMIT_NONE             0x0000
 #define JOB_OBJECT_UILIMIT_HANDLES          0x0001
 #define JOB_OBJECT_UILIMIT_READCLIPBOARD    0x0002
 #define JOB_OBJECT_UILIMIT_WRITECLIPBOARD   0x0004
@@ -3966,6 +3997,8 @@ typedef union _FILE_SEGMENT_ELEMENT {
 #define JOB_OBJECT_UILIMIT_GLOBALATOMS      0x0020
 #define JOB_OBJECT_UILIMIT_DESKTOP          0x0040
 #define JOB_OBJECT_UILIMIT_EXITWINDOWS      0x0080
+#define JOB_OBJECT_UILIMIT_ALL              0x00FF
+#define JOB_OBJECT_UILIMIT_VALID_FLAGS      0x00FF
 
 /* JOBOBJECT_SECURITY_LIMIT_INFORMATION.SecurityLimitFlags constants */
 #define JOB_OBJECT_SECURITY_NO_ADMIN          0x0001
@@ -4796,6 +4829,8 @@ typedef VOID
 typedef VOID (NTAPI *PTP_TIMER_CALLBACK)(PTP_CALLBACK_INSTANCE,PVOID,PTP_TIMER);
 typedef VOID (NTAPI *PTP_WAIT_CALLBACK)(PTP_CALLBACK_INSTANCE,PVOID,PTP_WAIT,TP_WAIT_RESULT);
 
+NTSYSAPI BOOLEAN NTAPI RtlGetProductInfo(DWORD,DWORD,DWORD,DWORD,PDWORD);
+
 #if (_WIN32_WINNT >= _WIN32_WINNT_WIN7)
 typedef struct _TP_CALLBACK_ENVIRON_V3 {
   TP_VERSION Version;
@@ -4835,6 +4870,33 @@ typedef struct _TP_CALLBACK_ENVIRON_V1 {
   } u;
 } TP_CALLBACK_ENVIRON_V1, TP_CALLBACK_ENVIRON, *PTP_CALLBACK_ENVIRON;
 #endif /* (_WIN32_WINNT >= _WIN32_WINNT_WIN7) */
+
+#if (_WIN32_WINNT >= _WIN32_WINNT_WIN8) || defined(__REACTOS__)
+typedef enum _PROCESS_MITIGATION_POLICY
+{
+    ProcessDEPPolicy,
+    ProcessASLRPolicy,
+    ProcessDynamicCodePolicy,
+    ProcessStrictHandleCheckPolicy,
+    ProcessSystemCallDisablePolicy,
+    ProcessMitigationOptionsMask,
+    ProcessExtensionPointDisablePolicy,
+    ProcessControlFlowGuardPolicy,
+    ProcessSignaturePolicy,
+    ProcessFontDisablePolicy,
+    ProcessImageLoadPolicy,
+    ProcessSystemCallFilterPolicy,
+    ProcessPayloadRestrictionPolicy,
+    ProcessChildProcessPolicy,
+    ProcessSideChannelIsolationPolicy,
+    ProcessUserShadowStackPolicy,
+    ProcessRedirectionTrustPolicy,
+    ProcessUserPointerAuthPolicy,
+    ProcessSEHOPPolicy,
+    ProcessActivationContextTrustPolicy,
+    MaxProcessMitigationPolicy
+} PROCESS_MITIGATION_POLICY, *PPROCESS_MITIGATION_POLICY;
+#endif /* (_WIN32_WINNT >= _WIN32_WINNT_WIN8) || defined(__REACTOS__) */
 
 #ifdef __WINESRC__
 # define ARRAY_SIZE(x) (sizeof(x) / sizeof((x)[0]))

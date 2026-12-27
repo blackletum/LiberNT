@@ -119,7 +119,7 @@ CDesktopFolder::ShellUrlParseDisplayName(
         if (pch && *pch)
         {
             CComPtr<IShellFolder> psfFolder;
-            hr = SHBindToObject(NULL, pidlLocation, IID_PPV_ARG(IShellFolder, &psfFolder));
+            hr = SHBindToObject(NULL, pidlLocation, NULL, IID_PPV_ARG(IShellFolder, &psfFolder));
             if (SUCCEEDED(hr))
             {
                 CComHeapPtr<ITEMIDLIST> pidlNew;
@@ -343,6 +343,9 @@ HRESULT CDesktopFolder::_ParseDisplayNameByParent(
     }
     else if (PathIsUNCW(lpszDisplayName)) // "\\\\..."
     {
+        if (lpszDisplayName[2] == L'?' && (lpszDisplayName[3] == L'\\' || !lpszDisplayName[3]))
+            return E_INVALIDARG; // We don't support "\\?\..." paths
+
         bPath = TRUE;
         pidlParent.Attach(_ILCreateNetwork());
     }
@@ -353,7 +356,7 @@ HRESULT CDesktopFolder::_ParseDisplayNameByParent(
             return E_OUTOFMEMORY;
 
         CComPtr<IShellFolder> pParentFolder;
-        SHBindToObject(NULL, pidlParent, IID_PPV_ARG(IShellFolder, &pParentFolder));
+        SHBindToObject(NULL, pidlParent, NULL, IID_PPV_ARG(IShellFolder, &pParentFolder));
 
         CComHeapPtr<ITEMIDLIST> pidlChild;
         HRESULT hr = pParentFolder->ParseDisplayName(hwndOwner, pbc, lpszDisplayName,
@@ -892,26 +895,19 @@ HRESULT WINAPI CDesktopFolder::SetNameOf(
 
 HRESULT WINAPI CDesktopFolder::GetDefaultSearchGUID(GUID *pguid)
 {
-    FIXME ("(%p)\n", this);
     return E_NOTIMPL;
 }
 
 HRESULT WINAPI CDesktopFolder::EnumSearches(IEnumExtraSearch **ppenum)
 {
-    FIXME ("(%p)\n", this);
+    *ppenum = NULL;
     return E_NOTIMPL;
 }
 
 HRESULT WINAPI CDesktopFolder::GetDefaultColumn(DWORD dwRes, ULONG *pSort, ULONG *pDisplay)
 {
     TRACE ("(%p)\n", this);
-
-    if (pSort)
-        *pSort = 0;
-    if (pDisplay)
-        *pDisplay = 0;
-
-    return S_OK;
+    return E_NOTIMPL; // Not required when column 0 is our default.
 }
 
 HRESULT WINAPI CDesktopFolder::GetDefaultColumnState(UINT iColumn, SHCOLSTATEF *pcsFlags)

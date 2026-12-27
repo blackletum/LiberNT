@@ -71,7 +71,6 @@ typedef struct _WMI_SET_MARK
 
 PDEVICE_OBJECT WmipServiceDeviceObject;
 PDEVICE_OBJECT WmipAdminDeviceObject;
-FAST_IO_DISPATCH WmipFastIoDispatch;
 
 
 /* FUNCTIONS *****************************************************************/
@@ -98,26 +97,6 @@ WmipOpenCloseCleanup(
 
 static
 NTSTATUS
-WmiTraceEvent(
-    PVOID InputBuffer,
-    KPROCESSOR_MODE PreviousMode)
-{
-    UNIMPLEMENTED_DBGBREAK();
-    return STATUS_SUCCESS;
-}
-
-static
-NTSTATUS
-WmiTraceUserMessage(
-    PVOID InputBuffer,
-    ULONG InputBufferLength)
-{
-    UNIMPLEMENTED_DBGBREAK();
-    return STATUS_SUCCESS;
-}
-
-static
-NTSTATUS
 WmipCaptureGuidObjectAttributes(
     _In_ POBJECT_ATTRIBUTES GuidObjectAttributes,
     _Out_ POBJECT_ATTRIBUTES CapuredObjectAttributes,
@@ -135,14 +114,21 @@ WmipCaptureGuidObjectAttributes(
                      sizeof(PVOID));
         *CapuredObjectAttributes = *GuidObjectAttributes;
 
+        if (!CapuredObjectAttributes->ObjectName)
+        {
+            _SEH2_YIELD(return STATUS_INVALID_PARAMETER);
+        }
+
         /* Probe and copy the object name UNICODE_STRING */
         ProbeForRead(CapuredObjectAttributes->ObjectName,
                      sizeof(UNICODE_STRING),
                      sizeof(PVOID));
         *CapturedObjectName = *CapuredObjectAttributes->ObjectName;
 
-        /* Check if the object name has the expected length */
-        if (CapturedObjectName->Length != 45 * sizeof(WCHAR))
+        /* GUID objects take no caller security, and the name must have the expected length */
+        if (CapuredObjectAttributes->SecurityDescriptor ||
+            CapuredObjectAttributes->SecurityQualityOfService ||
+            (CapturedObjectName->Length != WMI_GUID_OBJECT_NAME_LENGTH * sizeof(WCHAR)))
         {
             _SEH2_YIELD(return STATUS_INVALID_PARAMETER);
         }
@@ -154,10 +140,11 @@ WmipCaptureGuidObjectAttributes(
         RtlCopyMemory(ObjectNameBuffer,
                       CapturedObjectName->Buffer,
                       CapturedObjectName->Length);
+        ObjectNameBuffer[WMI_GUID_OBJECT_NAME_LENGTH] = UNICODE_NULL;
 
         /* Fix pointers */
         CapturedObjectName->Buffer = ObjectNameBuffer;
-        GuidObjectAttributes->ObjectName = CapturedObjectName;
+        CapuredObjectAttributes->ObjectName = CapturedObjectName;
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
@@ -181,7 +168,7 @@ WmipRegisterGuids(
     PWMIP_RESULT Result = (PWMIP_RESULT)Buffer;
     OBJECT_ATTRIBUTES LocalObjectAttributes;
     UNICODE_STRING LocalObjectName;
-    WCHAR LocalObjectNameBuffer[45 + 1];
+    WCHAR LocalObjectNameBuffer[WMI_GUID_OBJECT_NAME_LENGTH + 1];
     KPROCESSOR_MODE PreviousMode;
     HANDLE GuidObjectHandle;
     PVOID GuidObject;
@@ -389,7 +376,7 @@ WmipOpenGuidForEvents(
     PWMIP_RESULT2 Result = (PWMIP_RESULT2)Buffer;
     OBJECT_ATTRIBUTES LocalObjectAttributes;
     UNICODE_STRING LocalObjectName;
-    WCHAR LocalObjectNameBuffer[45 + 1];
+    WCHAR LocalObjectNameBuffer[WMI_GUID_OBJECT_NAME_LENGTH + 1];
     KPROCESSOR_MODE PreviousMode;
     HANDLE GuidObjectHandle;
     PVOID GuidObject;
@@ -522,7 +509,6 @@ WmipIoControl(
         default:
             DPRINT1("Unsupported yet IOCTL: 0x%lx\n", IoControlCode);
             Status = STATUS_INVALID_DEVICE_REQUEST;
-            __debugbreak();
             break;
     }
 
@@ -555,50 +541,6 @@ WmipShutdown(
     Irp->IoStatus.Status = STATUS_SUCCESS;
     IoCompleteRequest(Irp, IO_NO_INCREMENT);
     return STATUS_SUCCESS;
-}
-
-_Function_class_(FAST_IO_DEVICE_CONTROL)
-_IRQL_requires_same_
-BOOLEAN
-NTAPI
-WmipFastIoDeviceControl(
-    _In_ PFILE_OBJECT FileObject,
-    _In_ BOOLEAN Wait,
-    _In_opt_ PVOID InputBuffer,
-    _In_ ULONG InputBufferLength,
-    _Out_opt_ PVOID OutputBuffer,
-    _In_ ULONG OutputBufferLength,
-    _In_ ULONG IoControlCode,
-    _Out_ PIO_STATUS_BLOCK IoStatus,
-    _In_ PDEVICE_OBJECT DeviceObject)
-{
-    PAGED_CODE();
-
-    if (IoControlCode == IOCTL_WMI_TRACE_EVENT)
-    {
-        if (InputBufferLength < 0x30)
-        {
-            DPRINT1("Buffer too small\n");
-            return FALSE;
-        }
-
-        IoStatus->Status = WmiTraceEvent(InputBuffer, ExGetPreviousMode());
-        return TRUE;
-    }
-    else if (IoControlCode == IOCTL_WMI_TRACE_USER_MESSAGE)
-    {
-        if (InputBufferLength < 0x30)
-        {
-            DPRINT1("Buffer too small\n");
-            return FALSE;
-        }
-
-        IoStatus->Status = WmiTraceUserMessage(InputBuffer, InputBufferLength);
-        return TRUE;
-    }
-
-    DPRINT1("Invalid io control code for fast dispatch: 0x%lx\n", IoControlCode);
-    return FALSE;
 }
 
 NTSTATUS
@@ -683,12 +625,6 @@ WmipDriverEntry(
     DriverObject->MajorFunction[IRP_MJ_CLEANUP] = WmipOpenCloseCleanup;
     DriverObject->MajorFunction[IRP_MJ_SYSTEM_CONTROL] = WmipSystemControl;
     DriverObject->MajorFunction[IRP_MJ_SHUTDOWN] = WmipShutdown;
-
-    /* Initialize fast dispatch */
-    RtlZeroMemory(&WmipFastIoDispatch, sizeof(WmipFastIoDispatch));
-    WmipFastIoDispatch.SizeOfFastIoDispatch = sizeof(WmipFastIoDispatch);
-    WmipFastIoDispatch.FastIoDeviceControl = WmipFastIoDeviceControl;
-    DriverObject->FastIoDispatch = &WmipFastIoDispatch;
 
     /* Register the WMI service device */
     IoWMIRegistrationControl(WmipServiceDeviceObject, WMIREG_ACTION_REGISTER);

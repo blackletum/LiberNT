@@ -54,6 +54,7 @@ typedef struct
 
 typedef struct
 {
+    PSPIN_LOCK DispiLock;
     PBOCHS_SIZE AvailableModeInfo;
     ULONG AvailableModeCount;
     USHORT CurrentMode;

@@ -217,7 +217,7 @@ HRESULT CGuidItemExtractIcon_CreateInstance(LPCITEMIDLIST pidl, REFIID iid, LPVO
     {
         /* Everything has failed, set blank paper icon */
         WARN("Failed to load an icon for the item, setting blank icon\n");
-        initIcon->SetNormalIcon(swShell32Name, IDI_SHELL_DOCUMENT - 1);
+        initIcon->SetNormalIcon(swShell32Name, IDI_SHELL_FILE - 1);
     }
 
     return initIcon->QueryInterface(iid, ppvOut);
@@ -982,7 +982,7 @@ static HRESULT CRegItemContextMenu_CreateInstance(PCIDLIST_ABSOLUTE pidlFolder, 
     // It currently does not so we have to ask the outer folder ourself so
     // that we get the correct attributes for My Computer etc.
     CComPtr<IShellFolder> pOuterSF;
-    SHBindToObject(NULL, pidlFolder, IID_PPV_ARG(IShellFolder, &pOuterSF));
+    SHBindToObject(NULL, pidlFolder, NULL, IID_PPV_ARG(IShellFolder, &pOuterSF));
 
     SFGAOF att = (psf && cidl) ? SHGetAttributes(pOuterSF ? pOuterSF.p : psf, apidl[0], SFGAO_FOLDER) : 0;
     if ((att & SFGAO_FOLDER) && (!pGuid || !HasCLSIDShellFolderValue(*pGuid, L"HideFolderVerbs")))

@@ -1,10 +1,8 @@
 project(rapps)
 
 include_directories(
-    ${REACTOS_SOURCE_DIR}/sdk/lib/cryptlib
-    ${REACTOS_SOURCE_DIR}/sdk/include/reactos/libs/zlib
-    ${REACTOS_SOURCE_DIR}/sdk/lib/3rdparty/zlib/contrib)
-include_directories(include)
+    include
+    ${REACTOS_SOURCE_DIR}/sdk/lib/cryptlib)
 
 list(APPEND SOURCE
     appdb.cpp
@@ -38,7 +36,6 @@ list(APPEND SOURCE
     include/settings.h
     include/unattended.h
     include/winmain.h
-    ${ZLIB_SOURCE}
 )
 
 add_definitions(
@@ -50,7 +47,7 @@ add_executable(rapps ${SOURCE} rapps.rc)
 add_pch(rapps include/rapps.h SOURCE)
 set_module_type(rapps win32gui UNICODE)
 target_link_libraries(rapps conutils uuid cpprt atl_classes minizip zlib)
-add_importlibs(rapps advapi32 comctl32 gdi32 wininet user32 shell32 shlwapi ole32 setupapi gdiplus msvcrt kernel32 ntdll)
+add_importlibs(rapps advapi32 comctl32 gdi32 wininet crypt32 cryptui user32 shell32 shlwapi ole32 setupapi gdiplus msvcrt kernel32 ntdll)
 add_dependencies(rapps rappsmsg)
 add_message_headers(ANSI rappsmsg.mc)
 add_cd_file(TARGET rapps DESTINATION reactos/system32 FOR all)

@@ -198,6 +198,67 @@ done:
     return dwError;
 }
 
+static
+PDHCPAPI_PARAMS
+FindParam(
+    _In_ LPDHCPCAPI_PARAMS_ARRAY ParamsArray,
+    _In_ ULONG OptionId,
+    _In_ BOOL IsVendor)
+{
+    ULONG i;
+
+    for (i = 0; i < ParamsArray->nParams; i++)
+    {
+        if ((ParamsArray->Params[i].OptionId == OptionId) &&
+            (ParamsArray->Params[i].IsVendor == IsVendor))
+            return &ParamsArray->Params[i];
+    }
+
+    return NULL;
+}
+
+static
+DWORD
+MapRequestResultData(
+    _In_ LPDHCPCAPI_RESULT_ARRAY Results,
+    _Inout_ LPDHCPCAPI_PARAMS_ARRAY RecdParams,
+    _In_ LPBYTE Buffer,
+    _Inout_ LPDWORD pSize)
+{
+    PDHCPAPI_PARAMS Param;
+    LPBYTE Ptr;
+    ULONG i;
+
+    if (Results->DataSize > *pSize)
+    {
+        *pSize = Results->DataSize;
+        return ERROR_MORE_DATA;
+    }
+
+    Ptr = Buffer;
+    for (i = 0; i < Results->ResultsCount; i++)
+    {
+        Param = FindParam(RecdParams,
+                          Results->Results[i].OptionId,
+                          Results->Results[i].IsVendor);
+        if (Param)
+        {
+            CopyMemory(Ptr,
+                       &Results->Data[Results->Results[i].DataOffset],
+                       Results->Results[i].DataSize);
+
+            Param->nBytesData = Results->Results[i].DataSize;
+            Param->Data = Ptr;
+
+            Ptr += Results->Results[i].DataSize;
+        }
+    }
+
+    *pSize = Results->DataSize;
+
+    return ERROR_SUCCESS;
+}
+
 /*!
  * Initializes the DHCP interface
  *
@@ -290,6 +351,17 @@ DhcpAcquireParametersByBroadcast(
     RpcEndExcept;
 
     return ret;
+}
+
+DWORD
+APIENTRY
+DhcpDeRegisterParamChange(
+    _In_ DWORD Flags,
+    _In_ LPVOID Reserved,
+    _In_ LPVOID Event)
+{
+    UNIMPLEMENTED;
+    return 0;
 }
 
 /*!
@@ -535,7 +607,7 @@ DhcpNotifyConfigChangeEx(
 
         RpcTryExcept
         {
-            ret = Server_EnableDhcp(ServerName, AdapterName, TRUE);
+            ret = Client_EnableDhcp(ServerName, AdapterName, TRUE);
         }
         RpcExcept(EXCEPTION_EXECUTE_HANDLER)
         {
@@ -547,7 +619,7 @@ DhcpNotifyConfigChangeEx(
     {
         RpcTryExcept
         {
-            ret = Server_EnableDhcp(ServerName, AdapterName, FALSE);
+            ret = Client_EnableDhcp(ServerName, AdapterName, FALSE);
         }
         RpcExcept(EXCEPTION_EXECUTE_HANDLER)
         {
@@ -561,6 +633,28 @@ DhcpNotifyConfigChangeEx(
     }
 
     return ret;
+}
+
+DWORD
+APIENTRY
+DhcpRegisterParamChange(
+    _In_ DWORD Flags,
+    _In_ LPVOID Reserved,
+    _In_ LPWSTR AdapterName,
+    _In_ LPDHCPCAPI_CLASSID ClassId,
+    _In_ DHCPCAPI_PARAMS_ARRAY Params,
+    _Inout_ LPVOID Handle)
+{
+    DPRINT1("DhcpRegisterParamChange(%lx %p %S)\n", Flags, Reserved, AdapterName);
+
+    if (Flags != DHCPCAPI_REGISTER_HANDLE_EVENT)
+        return ERROR_INVALID_PARAMETER;
+
+    if ((Reserved != NULL) || (AdapterName == NULL) || (Handle == NULL))
+        return ERROR_INVALID_PARAMETER;
+
+    UNIMPLEMENTED;
+    return 0;
 }
 
 /*!
@@ -601,7 +695,7 @@ DhcpReleaseParameters(
  * \return ERROR_SUCCESS on success
  */
 DWORD
-WINAPI
+APIENTRY
 DhcpRemoveDNSRegistrations(VOID)
 {
     DWORD ret;
@@ -617,6 +711,95 @@ DhcpRemoveDNSRegistrations(VOID)
         ret = I_RpcMapWin32Status(RpcExceptionCode());
     }
     RpcEndExcept;
+
+    return ret;
+}
+
+DWORD
+APIENTRY
+DhcpRequestParams(
+    _In_ DWORD Flags,
+    _In_ PVOID Reserved,
+    _In_ LPWSTR AdapterName,
+    _In_ LPDHCPCAPI_CLASSID ClassId,
+    _In_ DHCPCAPI_PARAMS_ARRAY SendParams,
+    _Inout_ DHCPCAPI_PARAMS_ARRAY RecdParams,
+    _In_ LPBYTE Buffer,
+    _Inout_ LPDWORD pSize,
+    _In_ LPWSTR RequestIdStr)
+{
+    LPDHCPCAPI_RESULT_ARRAY Results = NULL;
+    DWORD ret = ERROR_SUCCESS;
+
+    DPRINT("DhcpRequestParams(%lx %p %S %p %lu %p %lu %p %p %p %S)\n",
+           Flags, Reserved, AdapterName, ClassId, SendParams.nParams, SendParams.Params,
+           RecdParams.nParams, RecdParams.Params, Buffer, pSize, RequestIdStr);
+
+    if ((Flags != DHCPCAPI_REQUEST_SYNCHRONOUS) &&
+        (Flags != DHCPCAPI_REQUEST_PERSISTENT) &&
+        (Flags != (DHCPCAPI_REQUEST_SYNCHRONOUS | DHCPCAPI_REQUEST_PERSISTENT)))
+        return ERROR_INVALID_PARAMETER;
+
+    if ((Reserved != NULL) || (AdapterName == NULL))
+        return ERROR_INVALID_PARAMETER;
+
+    if (ClassId != NULL)
+    {
+        if (ClassId->Flags != 0)
+            return ERROR_INVALID_PARAMETER;
+
+        if ((ClassId->Data == NULL) || (ClassId->nBytesData == 0))
+            return ERROR_INVALID_PARAMETER;
+    }
+
+    if ((SendParams.nParams != 0) && (SendParams.Params == NULL))
+        return ERROR_INVALID_PARAMETER;
+
+    if (RecdParams.Params == NULL)
+        return ERROR_INVALID_PARAMETER;
+
+    if (Flags & DHCPCAPI_REQUEST_SYNCHRONOUS)
+    {
+        RpcTryExcept
+        {
+            ret = Client_RequestParams(NULL,
+                                       AdapterName,
+                                       ClassId,
+                                       &SendParams,
+                                       &RecdParams,
+                                       &Results);
+        }
+        RpcExcept(EXCEPTION_EXECUTE_HANDLER)
+        {
+            ret = I_RpcMapWin32Status(RpcExceptionCode());
+        }
+        RpcEndExcept;
+    }
+
+    if (Results)
+    {
+        DPRINT("Results: Count %lu  DataSize %lu\n", Results->ResultsCount, Results->DataSize);
+
+        ret = MapRequestResultData(Results,
+                                   &RecdParams,
+                                   Buffer,
+                                   pSize);
+
+        if (Results->Results)
+            MIDL_user_free(Results->Results);
+        if (Results->Data)
+            MIDL_user_free(Results->Data);
+        MIDL_user_free(Results);
+    }
+
+    if (ret != ERROR_SUCCESS)
+        return ret;
+
+    if (Flags & DHCPCAPI_REQUEST_PERSISTENT)
+    {
+        /* FIXME: Store the request */
+        DPRINT1("DHCPCAPI_REQUEST_PERSISTENT is not supported yet!\n");
+    }
 
     return ret;
 }
@@ -644,20 +827,22 @@ DhcpStaticRefreshParams(DWORD AdapterIndex,
     return (ret == ERROR_SUCCESS) ? 1 : 0;
 }
 
-
-DWORD APIENTRY
-DhcpRequestParams(DWORD Flags,
-                  PVOID Reserved,
-                  LPWSTR AdapterName,
-                  LPDHCPCAPI_CLASSID ClassId,
-                  DHCPCAPI_PARAMS_ARRAY SendParams,
-                  DHCPCAPI_PARAMS_ARRAY RecdParams,
-                  LPBYTE Buffer,
-                  LPDWORD pSize,
-                  LPWSTR RequestIdStr)
+DWORD
+APIENTRY
+DhcpUndoRequestParams(
+    _In_ DWORD  Flags,
+    _In_ LPVOID Reserved,
+    _In_ LPWSTR AdapterName,
+    _In_ LPWSTR RequestIdStr)
 {
+    DPRINT1("DhcpUndoRequestParams(%lx %p %S %S)\n",
+            Flags, Reserved, AdapterName, RequestIdStr);
+
+    if ((Flags != 0) || (Reserved != NULL) || (RequestIdStr == NULL))
+        return ERROR_INVALID_PARAMETER;
+
     UNIMPLEMENTED;
-    return 0;
+    return STATUS_SUCCESS;
 }
 
 static VOID

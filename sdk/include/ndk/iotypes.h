@@ -25,6 +25,10 @@ Author:
 #include <ifssupp.h>
 #include <potypes.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 //
 // I/O Completion Access Rights
 //
@@ -1094,6 +1098,16 @@ typedef struct _EXTENDED_DEVOBJ_EXTENSION
     LONG StartIoKey;
     ULONG StartIoFlags;
     struct _VPB *Vpb;
+#if (NTDDI_VERSION >= NTDDI_WINBLUE) || defined(__REACTOS__)
+    PVOID DependencyNode;
+#if (NTDDI_VERSION >= NTDDI_WIN10) || defined(__REACTOS__)
+    PVOID InterruptContext;
+#endif
+    PVOID VerifierContext;
+#elif (NTDDI_VERSION >= NTDDI_VISTASP1)
+    LIST_ENTRY DependentList;
+    LIST_ENTRY ProviderList;
+#endif
 } EXTENDED_DEVOBJ_EXTENSION, *PEXTENDED_DEVOBJ_EXTENSION;
 
 //
@@ -1107,6 +1121,13 @@ typedef struct _EXTENDED_DRIVER_EXTENSION
     UNICODE_STRING ServiceKeyName;
     PIO_CLIENT_EXTENSION ClientDriverExtension;
     PFS_FILTER_CALLBACKS FsFilterCallbacks;
+#if (NTDDI_VERSION >= NTDDI_WIN8) || defined(__REACTOS__)
+    PVOID KseCallbacks;
+    PVOID DvCallbacks;
+#if (NTDDI_VERSION >= NTDDI_WINBLUE) || defined(__REACTOS__)
+    PVOID VerifierContext;
+#endif
+#endif
 } EXTENDED_DRIVER_EXTENSION, *PEXTENDED_DRIVER_EXTENSION;
 
 #endif // !NTOS_MODE_USER
@@ -1205,6 +1226,10 @@ typedef VOID
     CTL_CODE(FILE_DEVICE_NAMED_PIPE, 8, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define FSCTL_PIPE_QUERY_CLIENT_PROCESS \
     CTL_CODE(FILE_DEVICE_NAMED_PIPE, 9, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define FSCTL_PIPE_GET_CONNECTION_ATTRIBUTE \
+    CTL_CODE(FILE_DEVICE_NAMED_PIPE, 12, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define FSCTL_PIPE_SET_CONNECTION_ATTRIBUTE \
+    CTL_CODE(FILE_DEVICE_NAMED_PIPE, 13, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define FSCTL_PIPE_INTERNAL_READ        \
     CTL_CODE(FILE_DEVICE_NAMED_PIPE, 2045, METHOD_BUFFERED, FILE_READ_DATA)
 #define FSCTL_PIPE_INTERNAL_WRITE       \
@@ -1273,5 +1298,9 @@ typedef struct _REPARSE_DATA_BUFFER {
 } REPARSE_DATA_BUFFER, *PREPARSE_DATA_BUFFER;
 
 #endif // NTOS_MODE_USER
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

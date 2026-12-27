@@ -89,6 +89,7 @@
 #define TAG_IO_DEVNODE          'donD'
 #define TAG_PNP_NOTIFY          'NPnP'
 #define TAG_PNP_ROOT            'RPnP'
+#define TAG_PNP_GUIDS           'GPnP'
 #define TAG_IO_RESOURCE         'CRSR'
 #define TAG_IO_TIMER            'MTOI'
 #define TAG_VPB                 ' BPV'
@@ -124,6 +125,12 @@
 #define TAG_OB_SD_CACHE         'cSbO'
 #define TAG_OB_HANDLE           'dHbO'
 
+/* Kernel Shim Engine Tags */
+#define TAG_KSE_CALLBACKS       'cESK'
+#define TAG_KSE_DATABASE        'dESK'
+#define TAG_KSE_PROVIDER        'pESK'
+#define TAG_KSE_REGISTRY        'rESK'
+
 /* Power Manager Tag */
 #define TAG_PO_DOPE 'EPOD'
 
@@ -137,6 +144,7 @@
 #define TAG_SHIM                'MIHS'
 #define TAG_QUOTA_BLOCK         'bQsP'
 #define TAG_THREAD_NAME         'mNhT'
+#define TAG_PS_WOW64            'oWsP'
 
 /* Run-Time Library Tags */
 #define TAG_HDTB    'BTDH'
@@ -165,6 +173,7 @@
 #define TAG_SID_AND_ATTRIBUTES  'aSeS'
 #define TAG_SID_VALIDATE        'vSeS'
 #define TAG_DACL                'lcaD'
+#define TAG_LOGON_TERMINATED    'eToL'
 
 /* LPC Tags */
 #define TAG_LPC_MESSAGE         'McpL'

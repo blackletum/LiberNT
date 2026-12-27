@@ -36,18 +36,20 @@ list(APPEND SOURCE
     precomp.h)
 
 # Static library used for the dll and for setuplib_unittest.
-add_library(setuplib_static ${SOURCE})
+add_library(setuplib_static STATIC ${SOURCE})
 add_pch(setuplib_static precomp.h SOURCE)
 add_dependencies(setuplib_static xdk) # psdk
+target_include_directories(setuplib_static INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
 
-add_library(setuplib SHARED
+add_library(setuplib MODULE
     main.c
     setuplib.rc
     ${CMAKE_CURRENT_BINARY_DIR}/setuplib.def)
 target_link_libraries(setuplib setuplib_static)
+target_include_directories(setuplib INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
 
 add_dependencies(setuplib xdk) # psdk
 set_module_type(setuplib nativedll)
-target_link_libraries(setuplib ext2lib vfatlib btrfslib ${PSEH_LIB})
+target_link_libraries(setuplib ntfslib ext2lib vfatlib btrfslib ${PSEH_LIB})
 add_importlibs(setuplib ntdll)
 add_cd_file(TARGET setuplib DESTINATION reactos/system32 NO_CAB FOR bootcd regtest)

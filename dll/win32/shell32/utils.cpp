@@ -211,20 +211,6 @@ CStubWindow32::CreateStub(UINT Type, LPCWSTR Path, const POINT *pPt)
     return S_OK;
 }
 
-HRESULT
-SHILClone(
-    _In_opt_ LPCITEMIDLIST pidl,
-    _Outptr_ LPITEMIDLIST *ppidl)
-{
-    if (!pidl)
-    {
-        *ppidl = NULL;
-        return S_OK;
-    }
-    *ppidl = ILClone(pidl);
-    return (*ppidl ? S_OK : E_OUTOFMEMORY);
-}
-
 BOOL PathIsDotOrDotDotW(_In_ LPCWSTR pszPath)
 {
     if (pszPath[0] != L'.')
@@ -405,10 +391,10 @@ BOOL Shell_FailForceReturn(_In_ HRESULT hr)
     }
 }
 
-HRESULT
-SHBindToObjectEx(
+SHSTDAPI
+SHBindToObject(
     _In_opt_ IShellFolder *pShellFolder,
-    _In_ LPCITEMIDLIST pidl,
+    _In_ PCUIDLIST_RELATIVE pidl,
     _In_opt_ IBindCtx *pBindCtx,
     _In_ REFIID riid,
     _Out_ void **ppvObj)
@@ -436,16 +422,6 @@ SHBindToObjectEx(
         hr = E_FAIL;
 
     return hr;
-}
-
-EXTERN_C
-HRESULT SHBindToObject(
-    _In_opt_ IShellFolder *psf,
-    _In_ LPCITEMIDLIST pidl,
-    _In_ REFIID riid,
-    _Out_ void **ppvObj)
-{
-    return SHBindToObjectEx(psf, pidl, NULL, riid, ppvObj);
 }
 
 EXTERN_C HRESULT
@@ -554,7 +530,7 @@ SHGetAttributes(_In_ IShellFolder *psf, _In_ LPCITEMIDLIST pidl, _In_ DWORD dwAt
 HRESULT SHELL_GetIDListTarget(_In_ LPCITEMIDLIST pidl, _Out_ PIDLIST_ABSOLUTE *ppidl)
 {
     IShellLink *pSL;
-    HRESULT hr = SHBindToObject(NULL, pidl, IID_PPV_ARG(IShellLink, &pSL));
+    HRESULT hr = SHBindToObject(NULL, pidl, NULL, IID_PPV_ARG(IShellLink, &pSL));
     if (SUCCEEDED(hr))
     {
         hr = pSL->GetIDList(ppidl); // Note: Returns S_FALSE if no target pidl
@@ -571,7 +547,7 @@ HRESULT SHCoInitializeAnyApartment(VOID)
     return hr;
 }
 
-HRESULT
+EXTERN_C HRESULT
 SHGetNameAndFlagsW(
     _In_ LPCITEMIDLIST pidl,
     _In_ DWORD dwFlags,
@@ -721,6 +697,64 @@ SHSetFolderPathA(
     TRACE("(%d, %p, 0x%X, %s)\n", csidl, hToken, dwFlags, debugstr_a(pszPath));
     CStringW strPathW(pszPath);
     return SHSetFolderPathW(csidl, hToken, dwFlags, strPathW);
+}
+
+/*************************************************************************
+ *                PathIsSlowW (SHELL32.239)
+ *
+ * @param[in] pszFile
+ * Path to check for slowness.
+ *
+ * @param[in] dwAttr
+ * File attributes of pszFile or INVALID_FILE_ATTRIBUTES to get them.
+ *
+ * @return
+ * TRUE if the path is considered slow, FALSE if not.
+ *
+ * @see https://learn.microsoft.com/en-us/windows/win32/api/shlobj/nf-shlobj-pathissloww
+ **/
+EXTERN_C BOOL
+WINAPI
+PathIsSlowW(
+    _In_ LPCWSTR pszFile,
+    _In_ DWORD dwAttr)
+{
+    TRACE("PathIsSlowW(%s, %lx)\n", debugstr_w(pszFile), dwAttr);
+
+    /* If we didn't get attributes, get them */
+    if (dwAttr == INVALID_FILE_ATTRIBUTES)
+        dwAttr = GetFileAttributesW(pszFile);
+
+    /* Offline files are always considered slow */
+    if (dwAttr != INVALID_FILE_ATTRIBUTES &&
+        (dwAttr & FILE_ATTRIBUTE_OFFLINE))
+    {
+        return TRUE;
+    }
+
+    /* Only network paths can be slow bandwidth-wise */
+    if (!PathIsNetworkPathW(pszFile))
+        return FALSE;
+
+    /* Query connection speed with MPR */
+    NETRESOURCEW nr = {0};
+    NETCONNECTINFOSTRUCT nci = { sizeof(nci) };
+
+    WCHAR szRoot[MAX_PATH];
+    if (FAILED(StringCchCopyW(szRoot, _countof(szRoot), pszFile)))
+        return FALSE;
+    PathStripToRootW(szRoot);
+
+    nr.lpRemoteName = szRoot;
+    nr.dwType = RESOURCETYPE_DISK;
+
+    if (MultinetGetConnectionPerformanceW(&nr, &nci) == NO_ERROR)
+    {
+        if (nci.dwSpeed <= 400)
+            return TRUE;
+    }
+
+    return FALSE;
 }
 
 /*************************************************************************

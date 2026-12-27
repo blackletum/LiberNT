@@ -983,12 +983,14 @@ LdrShutdownProcess(VOID)
     /* Enter the Loader Lock */
     RtlEnterCriticalSection(&LdrpLoaderLock);
 
+#if (NTDDI_VERSION < NTDDI_VISTA)
     /* Cleanup trace logging data (Etw) */
     if (SharedUserData->TraceLogging)
     {
         /* FIXME */
         DPRINT1("We don't support Etw yet.\n");
     }
+#endif
 
     /* Start at the end */
     ListHead = &Peb->Ldr->InInitializationOrderModuleList;
@@ -1102,12 +1104,14 @@ LdrShutdownThread(VOID)
     DPRINT("LdrShutdownThread() called for %wZ\n",
             &LdrpImageEntry->BaseDllName);
 
+#if (NTDDI_VERSION < NTDDI_VISTA)
     /* Cleanup trace logging data (Etw) */
     if (SharedUserData->TraceLogging)
     {
         /* FIXME */
         DPRINT1("We don't support Etw yet.\n");
     }
+#endif
 
     /* Get the Ldr Lock */
     RtlEnterCriticalSection(&LdrpLoaderLock);
@@ -1250,7 +1254,11 @@ LdrShutdownThread(VOID)
     }
 
     /* Check for Fiber data */
+#if (NTDDI_VERSION < NTDDI_LONGHORN)
     if (Teb->HasFiberData)
+#else
+    if (Teb->DbgHasFiberData)
+#endif
     {
         /* Free Fiber data*/
         RtlFreeHeap(RtlGetProcessHeap(), 0, Teb->NtTib.FiberData);
@@ -2599,10 +2607,10 @@ LdrpInit(PCONTEXT Context,
         NtCurrentTeb()->RealClientId.UniqueProcess,
         NtCurrentTeb()->RealClientId.UniqueThread);
 
-#ifdef _WIN64
+#ifdef _M_AMD64
     /* Set the SList header usage */
     RtlpUse16ByteSLists = SharedUserData->ProcessorFeatures[PF_COMPARE_EXCHANGE128];
-#endif /* _WIN64 */
+#endif /* _M_AMD64 */
 
     /* Check if we have a deallocation stack */
     if (!Teb->DeallocationStack)

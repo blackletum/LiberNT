@@ -51,6 +51,7 @@ NoUserApcPending:
 ENDM
 
 APIC_EOI = HEX(0FFFFFFFFFFFE00B0)
+APIC_ESR = HEX(0FFFFFFFFFFFE0280)
 
 TF_SEGMENTS             = HEX(08)
 TF_DEBUG                = HEX(10)
@@ -198,12 +199,6 @@ MACRO(ExitTrap, Flags)
         mov ds, [rbp + KTRAP_FRAME_SegDs]
         mov es, [rbp + KTRAP_FRAME_SegEs]
         mov fs, [rbp + KTRAP_FRAME_SegFs]
-    endif
-
-    if (Flags AND TF_IRQL)
-        /* Restore previous irql */
-        movzx rax, byte ptr [rbp + KTRAP_FRAME_PreviousIrql]
-        mov cr8, rax
     endif
 
     /* Check if we came from user mode */

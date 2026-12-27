@@ -1,15 +1,18 @@
 
+## Temp HACK: Must match VER_PRODUCT(MAJOR|MINOR)VERSION used by ntoskrnl,
+## until they match consistently with NTDDI_VERSION and DLL_EXPORT_VERSION.
+set(BOOTVID_EXPORTS_VERSION 0x502)
+add_definitions(-DBOOTVID_EXPORTS_VERSION=${BOOTVID_EXPORTS_VERSION})
+
 function(add_bootvid _target _configfile)
     cmake_parse_arguments(_bviddata "" "NAME_ON_CD" "SOURCES" ${ARGN})
-
-    # Handle the spec file for the dll name
-    spec2def(${_target}.dll bootvid.spec ADD_IMPORTLIB)
 
     # Set default values for the version resource file
     set(REACTOS_STR_INTERNAL_NAME "$<TARGET_NAME:${_target}>")
     set(REACTOS_STR_ORIGINAL_FILENAME "$<TARGET_FILE_NAME:${_target}>")
 
-    # Include the per-target definitions (COMPILE_DEFINITIONS, MODULE_HEADER, and SOURCE)
+    # Include the per-target definitions:
+    # NO_VIDEO_GRAPHICS, COMPILE_DEFINITIONS, MODULE_HEADER, SPECFILE, and SOURCE
     include(${_configfile})
     list(APPEND SOURCE ${_bviddata_SOURCES})
 
@@ -22,8 +25,14 @@ function(add_bootvid _target _configfile)
         list(APPEND COMPILE_DEFINITIONS "MODULE_HEADER=\"${MODULE_HEADER}\"")
     endif()
 
-    # Add the common sources
-    list(APPEND SOURCE common.c console.c fontdata.c precomp.h)
+    # Add the common sources, with or without graphics support
+    add_asm_files(SOURCE vidinit.S)
+    list(APPEND SOURCE vidinit.c console.c precomp.h)
+    if(NO_VIDEO_GRAPHICS)
+        list(APPEND COMPILE_DEFINITIONS NO_VIDEO_GRAPHICS)
+    else()
+        list(APPEND SOURCE common.c fontdata.c)
+    endif()
 
     # Generate the per-target version resource file in two passes:
     # 1. Configure-time generation to replace the values with generator expressions;
@@ -32,17 +41,45 @@ function(add_bootvid _target _configfile)
     file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${_target}.rc
                    INPUT ${CMAKE_CURRENT_BINARY_DIR}/${_target}.rc) # TARGET ${_target}
 
+    # Handle the spec file for the dll name
+    if(NOT SPECFILE)
+        set(SPECFILE bootvid.spec)
+    endif()
+    spec2def(${_target}.dll ${SPECFILE} VERSION ${BOOTVID_EXPORTS_VERSION} ADD_IMPORTLIB)
+
     # Create the actual target
     add_library(${_target} MODULE
         ${SOURCE}
         ${CMAKE_CURRENT_BINARY_DIR}/${_target}.rc
         ${CMAKE_CURRENT_BINARY_DIR}/${_target}.def)
-    add_pch(${_target} precomp.h "")
+    add_pch(${_target} precomp.h "vidinit.c")
     target_compile_definitions(${_target} PRIVATE ${COMPILE_DEFINITIONS})
 
     set_module_type(${_target} kerneldll ENTRYPOINT 0)
     add_importlibs(${_target} ntoskrnl hal)
     add_dependencies(${_target} psdk)
+
+    # Reduce the required subsystem to Windows 2000 (NT 5) for i386 builds only.
+    if(ARCH STREQUAL "i386")
+        if(MSVC)
+            # NOTE: We cannot use the following command:
+            #   target_link_options(${_target} PRIVATE "/SUBSYSTEM:NATIVE,5.00")
+            # because it would act at the level of the LINK.EXE linker flags,
+            # which only accepts a subsystem version >= 5.10 (Windows XP+) on
+            # latest MSVC versions.
+            # So to work around this problem, we use a post-build command by
+            # employing EDITBIN.EXE that does not check the subsystem version.
+            #
+            add_custom_command(
+                TARGET ${_target} POST_BUILD
+                COMMAND editbin.exe /NOLOGO /SUBSYSTEM:NATIVE,5.00 $<TARGET_FILE:${_target}> > NUL
+                VERBATIM)
+        else()
+            # The binutils linker does not set a lower limit on the subsystem.
+            # Otherwise we would use: objcopy --subsystem native:5.00 $<TARGET_FILE:${_target}>
+            target_link_options(${_target} PRIVATE "-Wl,--subsystem,native:5.00")
+        endif()
+    endif()
 
     if(NOT _bviddata_NAME_ON_CD)
         set(_bviddata_NAME_ON_CD "$<TARGET_FILE_NAME:${_target}>")
@@ -65,6 +102,7 @@ if(ARCH STREQUAL "i386")
 endif()
 if((ARCH STREQUAL "i386") OR (ARCH STREQUAL "amd64"))
     add_bootvid(bootvid i386/pc/vgabvid.cmake NAME_ON_CD ${VGABVID_NAME_ON_CD})
+    add_bootvid(txtbootvid i386/pc/vgatxtbv.cmake)
 elseif(ARCH STREQUAL "arm")
     add_bootvid(bootvid arm/armbvid.cmake)
 endif()

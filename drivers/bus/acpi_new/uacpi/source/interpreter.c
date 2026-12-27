@@ -198,7 +198,7 @@ static uacpi_status held_mutexes_array_remove_and_release(
     if (uacpi_unlikely(item->sync_level != mutex->sync_level &&
                        force != FORCE_RELEASE_YES)) {
         uacpi_warn(
-            "ignoring mutex @%p release due to sync level mismatch: %d vs %d\n",
+            "ignoring mutex @%p release due to sync level mismatch: %d vs %d",
             mutex, mutex->sync_level, item->sync_level
         );
 
@@ -273,7 +273,10 @@ struct call_frame {
     struct op_context_array pending_ops;
     struct code_block_array code_blocks;
     struct temp_namespace_node_array temp_nodes;
-    struct code_block *last_while;
+
+    // 0 -> none, N -> N - 1
+    uacpi_size last_while_idx_plus_one;
+
     uacpi_u64 prev_while_expiration;
     uacpi_u32 prev_while_code_offset;
 
@@ -414,7 +417,7 @@ static uacpi_status name_string_to_path(
 
         namesegs = *(uacpi_u8*)cursor;
         if (uacpi_unlikely(namesegs == 0)) {
-            uacpi_error("MultiNamePrefix but SegCount is 0\n");
+            uacpi_error("MultiNamePrefix but SegCount is 0");
             return UACPI_STATUS_AML_INVALID_NAMESTRING;
         }
 
@@ -546,7 +549,7 @@ static uacpi_status resolve_name_string(
 
         namesegs = *cursor;
         if (uacpi_unlikely(namesegs == 0)) {
-            uacpi_error("MultiNamePrefix but SegCount is 0\n");
+            uacpi_error("MultiNamePrefix but SegCount is 0");
             return UACPI_STATUS_AML_INVALID_NAMESTRING;
         }
 
@@ -680,6 +683,16 @@ static uacpi_u8 peek_next_op(struct call_frame *frame, uacpi_aml_op *out_op)
     return length;
 }
 
+static inline bool op_is_internal(const struct uacpi_op_spec *op)
+{
+    return (op->properties & UACPI_OP_PROPERTY_INTERNAL) != 0;
+}
+
+static inline bool op_is_invalid(const struct uacpi_op_spec *op)
+{
+    return (op->properties & UACPI_OP_PROPERTY_INVALID) != 0;
+}
+
 static uacpi_status get_op(struct execution_context *ctx)
 {
     uacpi_aml_op op;
@@ -689,17 +702,18 @@ static uacpi_status get_op(struct execution_context *ctx)
     if (uacpi_unlikely(length == 0))
         return UACPI_STATUS_AML_BAD_ENCODING;
 
-    ctx->cur_frame->code_offset += length;
-    g_uacpi_rt_ctx.opcodes_executed++;
-
     ctx->cur_op = uacpi_get_op_spec(op);
-    if (uacpi_unlikely(ctx->cur_op->properties & UACPI_OP_PROPERTY_RESERVED)) {
+    if (uacpi_unlikely(op_is_internal(ctx->cur_op) ||
+                       op_is_invalid(ctx->cur_op))) {
         uacpi_error(
-            "invalid opcode '%s' encountered in bytestream\n",
-            ctx->cur_op->name
+            "invalid opcode '%s' (0x%04X) at AML offset %u",
+            ctx->cur_op->name, op, ctx->cur_frame->code_offset
         );
         return UACPI_STATUS_AML_INVALID_OPCODE;
     }
+
+    ctx->cur_frame->code_offset += length;
+    g_uacpi_rt_ctx.opcodes_executed++;
 
     return UACPI_STATUS_OK;
 }
@@ -728,27 +742,26 @@ static uacpi_status handle_buffer(struct execution_context *ctx)
     if (uacpi_unlikely(declared_size->integer > 0xE0000000)) {
         uacpi_error(
             "buffer is too large (%"UACPI_PRIu64"), assuming corrupted "
-            "bytestream\n", UACPI_FMT64(declared_size->integer)
+            "bytestream", UACPI_FMT64(declared_size->integer)
         );
-        return UACPI_STATUS_AML_BAD_ENCODING;
-    }
-
-    if (uacpi_unlikely(declared_size->integer == 0)) {
-        uacpi_error("attempted to create an empty buffer\n");
         return UACPI_STATUS_AML_BAD_ENCODING;
     }
 
     buffer_size = declared_size->integer;
     if (uacpi_unlikely(init_size > buffer_size)) {
         uacpi_error(
-            "too many buffer initializers: %u (size is %u)\n",
+            "too many buffer initializers: %u (size is %u)",
             init_size, buffer_size
         );
         return UACPI_STATUS_AML_BAD_ENCODING;
     }
 
+    /*
+     * NT allows empty buffers, these still get a byte of storage, same as the
+     * ones made by make_null_buffer().
+     */
     dst = item_array_at(&op_ctx->items, 3)->obj;
-    dst->buffer->data = uacpi_kernel_alloc(buffer_size);
+    dst->buffer->data = uacpi_kernel_alloc(UACPI_MAX(buffer_size, 1));
     if (uacpi_unlikely(dst->buffer->data == UACPI_NULL))
         return UACPI_STATUS_OUT_OF_MEMORY;
     dst->buffer->size = buffer_size;
@@ -808,7 +821,7 @@ static uacpi_status handle_package(struct execution_context *ctx)
         if (uacpi_unlikely(var_num_elements->integer > 0xE0000000)) {
             uacpi_error(
                 "package is too large (%"UACPI_PRIu64"), assuming "
-                "corrupted bytestream\n", UACPI_FMT64(var_num_elements->integer)
+                "corrupted bytestream", UACPI_FMT64(var_num_elements->integer)
             );
             return UACPI_STATUS_AML_BAD_ENCODING;
         }
@@ -820,7 +833,7 @@ static uacpi_status handle_package(struct execution_context *ctx)
     num_defined_elements = (item_array_size(&op_ctx->items) - 3) / 2;
     if (uacpi_unlikely(num_defined_elements > num_elements)) {
         uacpi_warn(
-            "too many package initializers: %u, truncating to %u\n",
+            "too many package initializers: %u, truncating to %u",
             num_defined_elements, num_elements
         );
 
@@ -874,8 +887,10 @@ static uacpi_status handle_package(struct execution_context *ctx)
                 item_array_at(&op_ctx->items, base_pkg_index)->immediate,
                 &path, &length
             );
-            if (uacpi_unlikely_error(ret))
+            if (uacpi_unlikely_error(ret)) {
+                uacpi_object_unref(obj);
                 return ret;
+            }
 
             obj->flags = UACPI_STRING_KIND_PATH;
             obj->buffer->text = path;
@@ -952,6 +967,46 @@ static void write_buffer_index(uacpi_buffer_index *buf_idx,
 }
 
 /*
+ * NT stores a String or a Buffer to a field one field-sized chunk at a time,
+ * see uacpi_write_field_unit_in_chunks(). For anything that's plain memory
+ * only the last chunk makes a difference, and an empty source doesn't change
+ * it at all. Returns whether there's anything left to write.
+ */
+static uacpi_bool trim_to_last_chunk(
+    uacpi_object *src, uacpi_data_view *buf, uacpi_size chunk_size
+)
+{
+    uacpi_size offset;
+
+    // Nothing to write to an empty buffer field, or from an empty source
+    if (chunk_size == 0 || buf->length == 0)
+        return UACPI_FALSE;
+    if (src->type == UACPI_OBJECT_INTEGER)
+        return UACPI_TRUE;
+
+    offset = (buf->length - 1) / chunk_size * chunk_size;
+    buf->bytes += offset;
+    buf->length -= offset;
+    return UACPI_TRUE;
+}
+
+static uacpi_status store_to_field_unit(
+    uacpi_field_unit *field, uacpi_object *src, uacpi_data_view *buf,
+    uacpi_data_view *wtr_response
+)
+{
+    // An Integer is always written in one go
+    if (src->type == UACPI_OBJECT_INTEGER)
+        return uacpi_write_field_unit(
+            field, buf->bytes, buf->length, wtr_response
+        );
+
+    return uacpi_write_field_unit_in_chunks(
+        field, buf->bytes, buf->length, wtr_response
+    );
+}
+
+/*
  * The word "implicit cast" here is only because it's called that in
  * the specification. In reality, we just copy one buffer to another
  * because that's what NT does.
@@ -983,19 +1038,40 @@ static uacpi_status object_assign_with_implicit_cast(
         break;
     }
 
-    case UACPI_OBJECT_BUFFER_FIELD:
+    case UACPI_OBJECT_BUFFER_FIELD: {
+        uacpi_size chunk_size;
+
+        chunk_size = uacpi_round_up_bits_to_bytes(
+            dst->buffer_field.bit_length
+        );
+        if (!trim_to_last_chunk(src, &src_buf, chunk_size))
+            break;
+
         uacpi_write_buffer_field(
             &dst->buffer_field, src_buf.bytes, src_buf.length
         );
         break;
+    }
 
     case UACPI_OBJECT_FIELD_UNIT:
-        return uacpi_write_field_unit(
-            dst->field_unit, src_buf.bytes, src_buf.length,
-            wtr_response
+        /*
+         * The namespace is unlocked for as long as the address space handler
+         * is running, which makes it possible for someone else to get rid of
+         * the object that we're writing from, e.g. by overwriting it via
+         * CopyObject. All of the references that we have to it are gone if
+         * that happens, so take one that is ours alone.
+         */
+        uacpi_object_ref(src);
+        ret = store_to_field_unit(
+            dst->field_unit, src, &src_buf, wtr_response
         );
+        uacpi_object_unref(src);
+        return ret;
 
     case UACPI_OBJECT_BUFFER_INDEX:
+        if (!trim_to_last_chunk(src, &src_buf, 1))
+            break;
+
         write_buffer_index(&dst->buffer_index, &src_buf);
         break;
 
@@ -1008,7 +1084,7 @@ static uacpi_status object_assign_with_implicit_cast(
 
 out_bad_cast:
     uacpi_error(
-        "attempted to perform an invalid implicit cast (%s -> %s)\n",
+        "attempted to perform an invalid implicit cast (%s -> %s)",
         uacpi_object_type_to_string(src->type),
         uacpi_object_type_to_string(dst->type)
     );
@@ -1124,11 +1200,11 @@ static uacpi_status handle_create_op_region(struct execution_context *ctx)
 
     if (uacpi_unlikely(op_region->length == 0)) {
         // Don't abort here, as long as it's never accessed we don't care
-        uacpi_warn("unusable/empty operation region %.4s\n", node->name.text);
+        uacpi_warn("unusable/empty operation region %.4s", node->name.text);
     } else if (uacpi_unlikely(op_region->offset > region_end)) {
         uacpi_error(
             "invalid operation region %.4s bounds: offset=0x%"UACPI_PRIX64
-            " length=0x%"UACPI_PRIX64"\n", node->name.text,
+            " length=0x%"UACPI_PRIX64"", node->name.text,
             UACPI_FMT64(op_region->offset), UACPI_FMT64(op_region->length)
         );
         return UACPI_STATUS_AML_BAD_ENCODING;
@@ -1136,7 +1212,7 @@ static uacpi_status handle_create_op_region(struct execution_context *ctx)
 
     if (op_region->space == UACPI_ADDRESS_SPACE_PCC && op_region->offset > 255) {
         uacpi_warn(
-            "invalid PCC operation region %.4s subspace %"UACPI_PRIX64"\n",
+            "invalid PCC operation region %.4s subspace %"UACPI_PRIX64,
             node->name.text, UACPI_FMT64(op_region->offset)
         );
     }
@@ -1156,7 +1232,7 @@ static uacpi_status table_id_error(
     uacpi_buffer *str
 )
 {
-    uacpi_error("%s: invalid %s '%s'\n", opcode, arg, str->text);
+    uacpi_error("%s: invalid %s '%s'", opcode, arg, str->text);
     return UACPI_STATUS_AML_BAD_ENCODING;
 }
 
@@ -1167,7 +1243,7 @@ static void report_table_id_find_error(
 {
     uacpi_error(
         "%s: unable to find table '%.4s' (OEM ID '%.6s', "
-        "OEM Table ID '%.8s'): %s\n",
+        "OEM Table ID '%.8s'): %s",
         opcode, id->signature.text, id->oemid, id->oem_table_id,
         uacpi_status_to_string(ret)
     );
@@ -1255,13 +1331,17 @@ static uacpi_bool is_dynamic_table_load(enum uacpi_table_load_cause cause)
     return cause != UACPI_TABLE_LOAD_CAUSE_INIT;
 }
 
-static void prepare_table_load(
-    void *ptr, enum uacpi_table_load_cause cause, uacpi_control_method *in_method
+static uacpi_status prepare_table_load(
+    void *ptr, enum uacpi_table_load_cause cause,
+    uacpi_control_method *in_method
 )
 {
     struct acpi_dsdt *dsdt = ptr;
-    enum uacpi_log_level log_level = UACPI_LOG_TRACE;
+    uacpi_log_level log_level = UACPI_LOG_TRACE;
     const uacpi_char *log_prefix = "load of";
+
+    if (uacpi_unlikely(dsdt->hdr.length < sizeof(dsdt->hdr)))
+        return UACPI_STATUS_INVALID_TABLE_LENGTH;
 
     if (is_dynamic_table_load(cause)) {
         log_prefix = cause == UACPI_TABLE_LOAD_CAUSE_HOST ?
@@ -1270,13 +1350,15 @@ static void prepare_table_load(
     }
 
     uacpi_log_lvl(
-        log_level, "%s "UACPI_PRI_TBL_HDR"\n",
+        log_level, "%s "UACPI_PRI_TBL_HDR,
         log_prefix, UACPI_FMT_TBL_HDR(&dsdt->hdr)
     );
 
     in_method->code = dsdt->definition_block;
     in_method->size = dsdt->hdr.length - sizeof(dsdt->hdr);
     in_method->named_objects_persist = UACPI_TRUE;
+
+    return UACPI_STATUS_OK;
 }
 
 static uacpi_status do_load_table(
@@ -1287,7 +1369,9 @@ static uacpi_status do_load_table(
     struct uacpi_control_method method = { 0 };
     uacpi_status ret;
 
-    prepare_table_load(tbl, cause, &method);
+    ret = prepare_table_load(tbl, cause, &method);
+    if (uacpi_unlikely_error(ret))
+        return ret;
 
     ret = uacpi_execute_control_method(parent, &method, UACPI_NULL, UACPI_NULL);
     if (uacpi_unlikely_error(ret))
@@ -1318,9 +1402,11 @@ static uacpi_status handle_load_table(struct execution_context *ctx)
      */
     if (item_array_size(items) == 12) {
         uacpi_size idx;
+        struct uacpi_table tmp_table = { 0 };
 
         idx = item_array_at(items, 2)->immediate;
-        uacpi_table_unref(&(struct uacpi_table) { .index = idx });
+        tmp_table.index = idx;
+        uacpi_table_unref(&tmp_table);
 
         /*
          * If this load failed, remove the target that was provided via
@@ -1371,10 +1457,6 @@ static uacpi_status handle_load_table(struct execution_context *ctx)
         root_node = uacpi_namespace_root();
     }
 
-    root_node_item->node = root_node;
-    root_node_item->type = ITEM_NAMESPACE_NODE;
-    uacpi_shareable_ref(root_node);
-
     if (param_path->size > 1) {
         struct item *param_item;
 
@@ -1401,11 +1483,22 @@ static uacpi_status handle_load_table(struct execution_context *ctx)
         report_table_id_find_error("LoadTable", &table_id, ret);
         return ret;
     }
-    uacpi_table_mark_as_loaded(table.index);
 
-    item_array_at(items, 2)->immediate = table.index;
     method = item_array_at(items, 1)->obj->method;
-    prepare_table_load(table.hdr, UACPI_TABLE_LOAD_CAUSE_LOAD_TABLE_OP, method);
+    ret = prepare_table_load(
+        table.hdr, UACPI_TABLE_LOAD_CAUSE_LOAD_TABLE_OP, method
+    );
+    if (uacpi_unlikely_error(ret)) {
+        uacpi_table_unref(&table);
+        return ret;
+    }
+
+    uacpi_table_mark_as_loaded(table.index);
+    item_array_at(items, 2)->immediate = table.index;
+
+    root_node_item->node = root_node;
+    root_node_item->type = ITEM_NAMESPACE_NODE;
+    uacpi_shareable_ref(root_node);
 
     return UACPI_STATUS_OK;
 }
@@ -1428,13 +1521,20 @@ static uacpi_status handle_load(struct execution_context *ctx)
      * detect new AML GPE handlers that might've been loaded.
      * We do this only if table load was successful though.
      */
-    if (item_array_size(items) == 5) {
-        if (item_array_at(items, 4)->obj->integer != 0)
+    if (item_array_size(items) == 6) {
+        uacpi_size idx;
+        uacpi_table tmp_table = { 0 };
+
+        idx = item_array_at(items, 2)->immediate;
+        tmp_table.index = idx;
+        uacpi_table_unref(&tmp_table);
+
+        if (item_array_at(items, 5)->obj->integer != 0)
             uacpi_events_match_post_dynamic_table_load();
         return UACPI_STATUS_OK;
     }
 
-    src = item_array_at(items, 2)->obj;
+    src = item_array_at(items, 3)->obj;
 
     switch (src->type) {
     case UACPI_OBJECT_OPERATION_REGION: {
@@ -1444,26 +1544,29 @@ static uacpi_status handle_load(struct execution_context *ctx)
         if (uacpi_unlikely(
             op_region->space != UACPI_ADDRESS_SPACE_SYSTEM_MEMORY
         )) {
-            uacpi_error("Load: operation region is not SystemMemory\n");
+            uacpi_error("Load: operation region is not SystemMemory");
+            ret = UACPI_STATUS_AML_INCOMPATIBLE_OBJECT_TYPE;
             goto error_out;
         }
 
         if (uacpi_unlikely(op_region->length < sizeof(struct acpi_sdt_hdr))) {
             uacpi_error(
-                "Load: operation region is too small: %"UACPI_PRIu64"\n",
+                "Load: operation region is too small: %"UACPI_PRIu64,
                 UACPI_FMT64(op_region->length)
             );
+            ret = UACPI_STATUS_AML_BAD_ENCODING;
             goto error_out;
         }
 
         src_table = uacpi_kernel_map(op_region->offset, op_region->length);
-        if (uacpi_unlikely(src_table == UACPI_NULL)) {
+        if (uacpi_unlikely(src_table == UACPI_MAP_FAILED)) {
             uacpi_error(
                 "Load: failed to map operation region "
-                "0x%016"UACPI_PRIX64" -> 0x%016"UACPI_PRIX64"\n",
+                "0x%016"UACPI_PRIX64" -> 0x%016"UACPI_PRIX64,
                 UACPI_FMT64(op_region->offset),
                 UACPI_FMT64(op_region->offset + op_region->length)
             );
+            ret = UACPI_STATUS_MAPPING_FAILED;
             goto error_out;
         }
 
@@ -1478,9 +1581,11 @@ static uacpi_status handle_load(struct execution_context *ctx)
         buffer = src->buffer;
         if (buffer->size < sizeof(struct acpi_sdt_hdr)) {
             uacpi_error(
-                "Load: buffer is too small: %zu\n",
+                "Load: buffer is too small: %zu",
                 buffer->size
             );
+
+            ret = UACPI_STATUS_AML_BAD_ENCODING;
             goto error_out;
         }
 
@@ -1492,28 +1597,33 @@ static uacpi_status handle_load(struct execution_context *ctx)
     default:
         uacpi_error(
             "Load: invalid argument '%s', expected "
-            "Buffer/Field/OperationRegion\n",
+            "Buffer/Field/OperationRegion",
             uacpi_object_type_to_string(src->type)
         );
+        ret = UACPI_STATUS_AML_INCOMPATIBLE_OBJECT_TYPE;
         goto error_out;
     }
 
     if (uacpi_unlikely(src_table->length > declared_size)) {
         uacpi_error(
-            "Load: table size %u is larger than the declared size %zu\n",
+            "Load: table size %u is larger than the declared size %zu",
             src_table->length, declared_size
         );
+        ret = UACPI_STATUS_AML_BAD_ENCODING;
         goto error_out;
     }
 
     if (uacpi_unlikely(src_table->length < sizeof(struct acpi_sdt_hdr))) {
-        uacpi_error("Load: table size %u is too small\n", src_table->length);
+        uacpi_error("Load: table size %u is too small", src_table->length);
+        ret = UACPI_STATUS_INVALID_TABLE_LENGTH;
         goto error_out;
     }
 
     table_buffer = uacpi_kernel_alloc(src_table->length);
-    if (uacpi_unlikely(table_buffer == UACPI_NULL))
+    if (uacpi_unlikely(table_buffer == UACPI_NULL)) {
+        ret = UACPI_STATUS_OUT_OF_MEMORY;
         goto error_out;
+    }
 
     uacpi_memcpy(table_buffer, src_table, src_table->length);
 
@@ -1528,22 +1638,35 @@ static uacpi_status handle_load(struct execution_context *ctx)
     if (uacpi_unlikely_error(ret)) {
         uacpi_free(table_buffer, src_table->length);
 
+        /*
+         * Treat DENIED as a soft error, that is, fail the Load but don't abort
+         * the currently running method. We simply return False to the caller
+         * to signify an error in this case.
+         */
+        if (uacpi_unlikely(ret == UACPI_STATUS_DENIED))
+            ret = UACPI_STATUS_OK;
+
         if (ret != UACPI_STATUS_OVERRIDDEN)
             goto error_out;
     }
-    uacpi_table_mark_as_loaded(table.index);
-
-    item_array_at(items, 0)->node = uacpi_namespace_root();
 
     method = item_array_at(items, 1)->obj->method;
-    prepare_table_load(table.ptr, UACPI_TABLE_LOAD_CAUSE_LOAD_OP, method);
+    ret = prepare_table_load(table.ptr, UACPI_TABLE_LOAD_CAUSE_LOAD_OP, method);
+    if (uacpi_unlikely_error(ret)) {
+        uacpi_table_unref(&table);
+        goto error_out;
+    }
 
+    uacpi_table_mark_as_loaded(table.index);
+    item_array_at(items, 2)->immediate = table.index;
+
+    item_array_at(items, 0)->node = uacpi_namespace_root();
     return UACPI_STATUS_OK;
 
 error_out:
     if (unmap_src && src_table)
         uacpi_kernel_unmap(src_table, declared_size);
-    return UACPI_STATUS_OK;
+    return ret;
 }
 
 uacpi_status uacpi_execute_table(void *tbl, enum uacpi_table_load_cause cause)
@@ -1581,7 +1704,7 @@ static uacpi_status ensure_is_a_field_unit(uacpi_namespace_node *node,
     obj = uacpi_namespace_node_get_object(node);
     if (obj->type != UACPI_OBJECT_FIELD_UNIT) {
         uacpi_error(
-            "invalid argument: '%.4s' is not a field unit (%s)\n",
+            "invalid argument: '%.4s' is not a field unit (%s)",
             node->name.text, uacpi_object_type_to_string(obj->type)
         );
         return UACPI_STATUS_AML_INCOMPATIBLE_OBJECT_TYPE;
@@ -1599,7 +1722,7 @@ static uacpi_status ensure_is_an_op_region(uacpi_namespace_node *node,
     obj = uacpi_namespace_node_get_object(node);
     if (obj->type != UACPI_OBJECT_OPERATION_REGION) {
         uacpi_error(
-            "invalid argument: '%.4s' is not an operation region (%s)\n",
+            "invalid argument: '%.4s' is not an operation region (%s)",
             node->name.text, uacpi_object_type_to_string(obj->type)
         );
         return UACPI_STATUS_AML_INCOMPATIBLE_OBJECT_TYPE;
@@ -1681,9 +1804,9 @@ static uacpi_status handle_create_field(struct execution_context *ctx)
      * bit 7: Reserved (must be 0)
      */
     raw_value = item_array_at(&op_ctx->items, i++)->immediate;
-    access_type = (raw_value >> 0) & 0b1111;
-    lock_rule   = (raw_value >> 4) & 0b1;
-    update_rule = (raw_value >> 5) & 0b11;
+    access_type = (raw_value >> 0) & 0xF;
+    lock_rule   = (raw_value >> 4) & 0x1;
+    update_rule = (raw_value >> 5) & 0x3;
 
     while (i < item_array_size(&op_ctx->items)) {
         struct item *item;
@@ -1697,6 +1820,11 @@ static uacpi_status handle_create_field(struct execution_context *ctx)
             node = item->node;
 
             obj = item_array_at(&op_ctx->items, i++)->obj;
+
+            // Duplicate field, skip
+            if (uacpi_unlikely(node == UACPI_NULL))
+                goto next_field;
+
             field = obj->field_unit;
 
             field->update_rule = update_rule;
@@ -1716,8 +1844,13 @@ static uacpi_status handle_create_field(struct execution_context *ctx)
              */
             switch (access_type) {
             case 0:
-                 // TODO: optimize to calculate best access strategy
-                 UACPI_FALLTHROUGH;
+                /*
+                 * NT always accesses AnyAcc fields one byte at a time, no
+                 * matter their size or alignment, so that's the only way
+                 * firmware has ever been tested. Don't try to pick a wider
+                 * access here, it could break hardware that works fine on NT.
+                 */
+                UACPI_FALLTHROUGH;
             case 1:
             case 5:
                 field->access_width_bytes = 1;
@@ -1732,7 +1865,7 @@ static uacpi_status handle_create_field(struct execution_context *ctx)
                 field->access_width_bytes = 8;
                 break;
             default:
-                uacpi_error("invalid field '%.4s' access type %d\n",
+                uacpi_error("invalid field '%.4s' access type %d",
                             node->name.text, access_type);
                 return UACPI_STATUS_AML_BAD_ENCODING;
             }
@@ -1744,10 +1877,9 @@ static uacpi_status handle_create_field(struct execution_context *ctx)
             field->byte_offset = UACPI_ALIGN_DOWN(
                 bit_offset / 8,
                 field->access_width_bytes,
-                uacpi_u32
+                uacpi_size
             );
 
-            field->bit_offset_within_first_byte = bit_offset;
             field->bit_offset_within_first_byte =
                 bit_offset & ((field->access_width_bytes * 8) - 1);
 
@@ -1795,16 +1927,26 @@ static uacpi_status handle_create_field(struct execution_context *ctx)
                 return UACPI_STATUS_OUT_OF_MEMORY;
 
             ret = do_install_node_item(ctx->cur_frame, item);
-            if (uacpi_unlikely_error(ret))
-                return ret;
+            if (uacpi_unlikely_error(ret)) {
+                uacpi_object_unref(node->object);
+                node->object = UACPI_NULL;
 
+                if (ret != UACPI_STATUS_AML_OBJECT_ALREADY_EXISTS ||
+                    !ctx->cur_frame->method->named_objects_persist)
+                    return ret;
+
+                uacpi_warn("duplicate field '%.4s', skipping",
+                           node->name.text);
+            }
+
+        next_field:
             bit_offset += length;
             pin_offset += length;
             continue;
         }
 
         // All other stuff
-        switch (item->immediate) {
+        switch ((int)item->immediate) {
         // ReservedField := 0x00 PkgLength
         case 0x00:
             length = get_field_length(item_array_at(&op_ctx->items, i++));
@@ -1818,8 +1960,8 @@ static uacpi_status handle_create_field(struct execution_context *ctx)
         case 0x03:
             raw_value = item_array_at(&op_ctx->items, i++)->immediate;
 
-            access_type = raw_value & 0b1111;
-            access_attrib = (raw_value >> 6) & 0b11;
+            access_type = raw_value & 0xF;
+            access_attrib = (raw_value >> 6) & 0x3;
 
             raw_value = item_array_at(&op_ctx->items, i++)->immediate;
 
@@ -1937,8 +2079,10 @@ static uacpi_status method_get_ret_object(struct execution_context *ctx,
     return UACPI_STATUS_OK;
 }
 
-static struct code_block *find_last_block(struct code_block_array *blocks,
-                                          enum code_block_type type)
+static struct code_block *find_last_block(
+    struct code_block_array *blocks, enum code_block_type type,
+    uacpi_size *out_idx_plus_one
+)
 {
     uacpi_size i;
 
@@ -1947,24 +2091,16 @@ static struct code_block *find_last_block(struct code_block_array *blocks,
         struct code_block *block;
 
         block = code_block_array_at(blocks, i);
-        if (block->type == type)
+        if (block->type == type) {
+            if (out_idx_plus_one != UACPI_NULL)
+                *out_idx_plus_one = i + 1;
             return block;
+        }
     }
 
+    if (out_idx_plus_one != UACPI_NULL)
+        *out_idx_plus_one = 0;
     return UACPI_NULL;
-}
-
-static void update_scope(struct call_frame *frame)
-{
-    struct code_block *block;
-
-    block = find_last_block(&frame->code_blocks, CODE_BLOCK_SCOPE);
-    if (block == UACPI_NULL) {
-        frame->cur_scope = uacpi_namespace_root();
-        return;
-    }
-
-    frame->cur_scope = block->node;
 }
 
 static uacpi_status begin_block_execution(struct execution_context *ctx)
@@ -1999,7 +2135,7 @@ static uacpi_status begin_block_execution(struct execution_context *ctx)
             cur_ticks = uacpi_kernel_get_nanoseconds_since_boot();
 
             if (uacpi_unlikely(cur_ticks > block->expiration_point)) {
-                uacpi_error("loop time out after running for %u seconds\n",
+                uacpi_error("loop time out after running for %u seconds",
                             g_uacpi_rt_ctx.loop_timeout_seconds);
                 code_block_array_pop(&cur_frame->code_blocks);
                 return UACPI_STATUS_AML_LOOP_TIMEOUT;
@@ -2015,6 +2151,10 @@ static uacpi_status begin_block_execution(struct execution_context *ctx)
             block->expiration_point +=
                 g_uacpi_rt_ctx.loop_timeout_seconds * UACPI_NANOSECONDS_PER_SEC;
         }
+
+        cur_frame->last_while_idx_plus_one = code_block_array_size(
+            &cur_frame->code_blocks
+        );
         break;
     case UACPI_AML_OP_ScopeOp:
     case UACPI_AML_OP_DeviceOp:
@@ -2023,6 +2163,7 @@ static uacpi_status begin_block_execution(struct execution_context *ctx)
     case UACPI_AML_OP_ThermalZoneOp:
         block->type = CODE_BLOCK_SCOPE;
         block->node = item_array_at(&op_ctx->items, 1)->node;
+        cur_frame->cur_scope = block->node;
         break;
     default:
         code_block_array_pop(&cur_frame->code_blocks);
@@ -2034,9 +2175,6 @@ static uacpi_status begin_block_execution(struct execution_context *ctx)
     block->end = pkg->end;
     ctx->cur_block = block;
 
-    cur_frame->last_while = find_last_block(&cur_frame->code_blocks,
-                                            CODE_BLOCK_WHILE);
-    update_scope(cur_frame);
     return UACPI_STATUS_OK;
 }
 
@@ -2057,9 +2195,21 @@ static void frame_reset_post_end_block(struct execution_context *ctx,
     ctx->cur_block = code_block_array_last(&frame->code_blocks);
 
     if (type == CODE_BLOCK_WHILE) {
-        frame->last_while = find_last_block(&frame->code_blocks, type);
+        find_last_block(
+            &frame->code_blocks, type, &frame->last_while_idx_plus_one
+        );
     } else if (type == CODE_BLOCK_SCOPE) {
-        update_scope(frame);
+        struct code_block *block;
+
+        block = find_last_block(
+            &frame->code_blocks, CODE_BLOCK_SCOPE, UACPI_NULL
+        );
+        if (block == UACPI_NULL) {
+            frame->cur_scope = uacpi_namespace_root();
+            return;
+        }
+
+        frame->cur_scope = block->node;
     }
 }
 
@@ -2067,80 +2217,80 @@ static void debug_store_no_recurse(const uacpi_char *prefix, uacpi_object *src)
 {
     switch (src->type) {
     case UACPI_OBJECT_UNINITIALIZED:
-        uacpi_trace("%s Uninitialized\n", prefix);
+        uacpi_trace("%s Uninitialized", prefix);
         break;
     case UACPI_OBJECT_STRING:
-        uacpi_trace("%s String => \"%s\"\n", prefix, src->buffer->text);
+        uacpi_trace("%s String => \"%s\"", prefix, src->buffer->text);
         break;
     case UACPI_OBJECT_INTEGER:
         if (g_uacpi_rt_ctx.is_rev1) {
             uacpi_trace(
-                "%s Integer => 0x%08X\n", prefix, (uacpi_u32)src->integer
+                "%s Integer => 0x%08X", prefix, (uacpi_u32)src->integer
             );
         } else {
             uacpi_trace(
-                "%s Integer => 0x%016"UACPI_PRIX64"\n", prefix,
+                "%s Integer => 0x%016"UACPI_PRIX64, prefix,
                 UACPI_FMT64(src->integer)
             );
         }
         break;
     case UACPI_OBJECT_REFERENCE:
-        uacpi_trace("%s Reference @%p => %p\n", prefix, src, src->inner_object);
+        uacpi_trace("%s Reference @%p => %p", prefix, src, src->inner_object);
         break;
     case UACPI_OBJECT_PACKAGE:
         uacpi_trace(
-            "%s Package @%p (%p) (%zu elements)\n",
+            "%s Package @%p (%p) (%zu elements)",
             prefix, src, src->package, src->package->count
         );
         break;
     case UACPI_OBJECT_BUFFER:
         uacpi_trace(
-            "%s Buffer @%p (%p) (%zu bytes)\n",
+            "%s Buffer @%p (%p) (%zu bytes)",
             prefix, src, src->buffer, src->buffer->size
         );
         break;
     case UACPI_OBJECT_OPERATION_REGION:
         uacpi_trace(
             "%s OperationRegion (ASID %d) 0x%016"UACPI_PRIX64
-            " -> 0x%016"UACPI_PRIX64"\n", prefix,
+            " -> 0x%016"UACPI_PRIX64, prefix,
             src->op_region->space, UACPI_FMT64(src->op_region->offset),
             UACPI_FMT64(src->op_region->offset + src->op_region->length)
         );
         break;
     case UACPI_OBJECT_POWER_RESOURCE:
         uacpi_trace(
-            "%s Power Resource %d %d\n",
+            "%s Power Resource %d %d",
             prefix, src->power_resource.system_level,
             src->power_resource.resource_order
         );
         break;
     case UACPI_OBJECT_PROCESSOR:
         uacpi_trace(
-            "%s Processor[%d] 0x%08X (%d)\n",
+            "%s Processor[%d] 0x%08X (%d)",
             prefix, src->processor->id, src->processor->block_address,
             src->processor->block_length
         );
         break;
     case UACPI_OBJECT_BUFFER_INDEX:
         uacpi_trace(
-            "%s Buffer Index %p[%zu] => 0x%02X\n",
+            "%s Buffer Index %p[%zu] => 0x%02X",
             prefix, src->buffer_index.buffer->data, src->buffer_index.idx,
             *buffer_index_cursor(&src->buffer_index)
         );
         break;
     case UACPI_OBJECT_MUTEX:
         uacpi_trace(
-            "%s Mutex @%p (%p => %p) sync level %d\n",
+            "%s Mutex @%p (%p => %p) sync level %d",
             prefix, src, src->mutex, src->mutex->handle,
             src->mutex->sync_level
         );
         break;
     case UACPI_OBJECT_METHOD:
-        uacpi_trace("%s Method @%p (%p)\n", prefix, src, src->method);
+        uacpi_trace("%s Method @%p (%p)", prefix, src, src->method);
         break;
     default:
         uacpi_trace(
-            "%s %s @%p\n",
+            "%s %s @%p",
             prefix, uacpi_object_type_to_string(src->type), src
         );
     }
@@ -2195,6 +2345,92 @@ static uacpi_object *reference_unwind(uacpi_object *obj)
     return UACPI_NULL;
 }
 
+DYNAMIC_ARRAY_WITH_INLINE_STORAGE(object_queue, uacpi_object*, 8)
+DYNAMIC_ARRAY_WITH_INLINE_STORAGE_IMPL(object_queue, uacpi_object*, static)
+
+/*
+ * Queues up an object to be looked at by check_no_reference_cycle, unless it
+ * has nothing to lead to, or it was queued up already.
+ *
+ * An object might be reachable in more than one way, e.g. if it's referenced
+ * by more than one element of a package. Going through it every single time
+ * makes the amount of work that we have to do grow exponentially with the
+ * depth of such a graph, so it's marked as soon as it's queued up.
+ */
+static uacpi_status queue_object(
+    struct object_queue *queue, uacpi_object *obj
+)
+{
+    uacpi_object **entry;
+
+    if (obj == UACPI_NULL || obj->visited)
+        return UACPI_STATUS_OK;
+
+    if (!uacpi_object_is_one_of(obj, UACPI_OBJECT_REFERENCE_BIT |
+                                     UACPI_OBJECT_PACKAGE_BIT))
+        return UACPI_STATUS_OK;
+
+    entry = object_queue_alloc(queue);
+    if (uacpi_unlikely(entry == UACPI_NULL))
+        return UACPI_STATUS_OUT_OF_MEMORY;
+
+    *entry = obj;
+    obj->visited = UACPI_TRUE;
+    return UACPI_STATUS_OK;
+}
+
+/*
+ * Storing a reference, or a package containing one, can make the target
+ * reachable from itself, which reference counting is unable to free. Walk
+ * everything reachable through the new object and reject the store if it
+ * leads back to the reference it's about to be stored through.
+ */
+static uacpi_status check_no_reference_cycle(
+    uacpi_object *dst, uacpi_object *new_obj
+)
+{
+    struct object_queue queue = { 0 };
+    uacpi_status ret;
+    uacpi_object *obj;
+    uacpi_size i, j;
+
+    /*
+     * Every object that was ever queued up stays in the queue, which is what
+     * we use to take the marks back off once we're done.
+     */
+    ret = queue_object(&queue, new_obj);
+
+    for (i = 0; i < object_queue_size(&queue); ++i) {
+        if (uacpi_unlikely_error(ret))
+            break;
+
+        obj = *object_queue_at(&queue, i);
+
+        if (obj == dst) {
+            uacpi_error("store would create a reference cycle");
+            ret = UACPI_STATUS_AML_REFERENCE_CYCLE;
+            break;
+        }
+
+        if (uacpi_object_is(obj, UACPI_OBJECT_REFERENCE)) {
+            ret = queue_object(&queue, obj->inner_object);
+            continue;
+        }
+
+        for (j = 0; j < obj->package->count; ++j) {
+            ret = queue_object(&queue, obj->package->objects[j]);
+            if (uacpi_unlikely_error(ret))
+                break;
+        }
+    }
+
+    for (i = 0; i < object_queue_size(&queue); ++i)
+        (*object_queue_at(&queue, i))->visited = UACPI_FALSE;
+
+    object_queue_clear(&queue);
+    return ret;
+}
+
 static uacpi_iteration_decision opregion_try_detach_from_parent(
     void *user, uacpi_namespace_node *node, uacpi_u32 node_depth
 )
@@ -2210,8 +2446,12 @@ static uacpi_iteration_decision opregion_try_detach_from_parent(
     return UACPI_ITERATION_DECISION_CONTINUE;
 }
 
-static void object_replace_child(uacpi_object *parent, uacpi_object *new_child)
+static uacpi_status object_replace_child(
+    uacpi_object *parent, uacpi_object *new_child
+)
 {
+    uacpi_status ret;
+
     if (parent->flags == UACPI_REFERENCE_KIND_NAMED &&
         uacpi_object_is(parent->inner_object, UACPI_OBJECT_OPERATION_REGION)) {
 
@@ -2226,10 +2466,88 @@ static void object_replace_child(uacpi_object *parent, uacpi_object *new_child)
             UACPI_OBJECT_OPERATION_REGION_BIT, UACPI_MAX_DEPTH_ANY,
             UACPI_SHOULD_LOCK_NO, UACPI_PERMANENT_ONLY_NO, parent
         );
+
+        /*
+         * Both the handler of the region and its _REG method were invoked by
+         * the above, at times with the namespace unlocked, so any number of
+         * other stores might've been done in the meantime. The one that we're
+         * in the middle of was only checked against what was there before
+         * that, and is free to be a reference cycle by now. Nothing else is
+         * able to get in the way from this point on, so check it once more.
+         */
+        ret = check_no_reference_cycle(parent, new_child);
+        if (uacpi_unlikely_error(ret))
+            return ret;
     }
 
     uacpi_object_detach_child(parent);
     uacpi_object_attach_child(parent, new_child);
+    return UACPI_STATUS_OK;
+}
+
+/*
+ * Objects that only ever come from a declaration in the namespace. Unlike
+ * CopyObject, a store through an ArgX reference doesn't overwrite them on NT.
+ */
+static uacpi_bool object_is_namespace_only(uacpi_object *obj)
+{
+    return uacpi_object_is_one_of(
+        obj, UACPI_OBJECT_DEVICE_BIT | UACPI_OBJECT_EVENT_BIT |
+             UACPI_OBJECT_METHOD_BIT | UACPI_OBJECT_MUTEX_BIT |
+             UACPI_OBJECT_OPERATION_REGION_BIT |
+             UACPI_OBJECT_POWER_RESOURCE_BIT | UACPI_OBJECT_PROCESSOR_BIT |
+             UACPI_OBJECT_THERMAL_ZONE_BIT
+    );
+}
+
+/*
+ * NT never overwrites these objects, no matter how they were reached, it
+ * always stores to them _with_ implicit cast instead.
+ */
+static uacpi_bool object_is_written_in_place(uacpi_object *obj)
+{
+    return uacpi_object_is_one_of(
+        obj, UACPI_OBJECT_BUFFER_FIELD_BIT | UACPI_OBJECT_FIELD_UNIT_BIT |
+             UACPI_OBJECT_BUFFER_INDEX_BIT
+    );
+}
+
+/*
+ * An Index() of a package refers to the slot that the element is stored in,
+ * and keeps doing so after the element is replaced. A copy of it would only
+ * refer to the element that's in there right now, so it's shared instead.
+ */
+static uacpi_bool object_is_package_index(uacpi_object *obj)
+{
+    return obj->type == UACPI_OBJECT_REFERENCE &&
+           obj->flags == UACPI_REFERENCE_KIND_PKG_INDEX;
+}
+
+static uacpi_status object_copy_for_overwrite(
+    uacpi_object *src, uacpi_object **out_obj
+)
+{
+    uacpi_status ret;
+    uacpi_object *obj;
+
+    if (object_is_package_index(src)) {
+        uacpi_object_ref(src);
+        *out_obj = src;
+        return UACPI_STATUS_OK;
+    }
+
+    obj = uacpi_create_object(UACPI_OBJECT_UNINITIALIZED);
+    if (uacpi_unlikely(obj == UACPI_NULL))
+        return UACPI_STATUS_OUT_OF_MEMORY;
+
+    ret = uacpi_object_assign(obj, src, UACPI_ASSIGN_BEHAVIOR_DEEP_COPY);
+    if (uacpi_unlikely_error(ret)) {
+        uacpi_object_unref(obj);
+        return ret;
+    }
+
+    *out_obj = obj;
+    return UACPI_STATUS_OK;
 }
 
 /*
@@ -2237,11 +2555,15 @@ static void object_replace_child(uacpi_object *parent, uacpi_object *new_child)
  *
  * CopyObject(..., Obj) where Obj is:
  * 1. LocalX -> Overwrite LocalX.
- * 2. NAME -> Overwrite NAME.
+ * 2. NAME -> Overwrite NAME, or the object it refers to if it holds a
+ *            RefOf() of something.
  * 3. ArgX -> Overwrite ArgX unless ArgX is a reference, in that case
  *            overwrite the referenced object.
  * 4. RefOf -> Not allowed here.
  * 5. Index -> Overwrite Object stored at the index.
+ *
+ * Unless the object that would get overwritten is one of the objects that NT
+ * always stores to instead, e.g. a field.
  */
  static uacpi_status copy_object_to_reference(uacpi_object *dst,
                                               uacpi_object *src)
@@ -2254,16 +2576,20 @@ static void object_replace_child(uacpi_object *parent, uacpi_object *new_child)
         uacpi_object *referenced_obj;
 
         referenced_obj = uacpi_unwrap_internal_reference(dst);
-        if (referenced_obj->type == UACPI_OBJECT_REFERENCE) {
+        if (referenced_obj->type == UACPI_OBJECT_REFERENCE)
             dst = reference_unwind(referenced_obj);
-            break;
-        }
-
-        UACPI_FALLTHROUGH;
+        break;
     }
     case UACPI_REFERENCE_KIND_LOCAL:
     case UACPI_REFERENCE_KIND_PKG_INDEX:
+        break;
     case UACPI_REFERENCE_KIND_NAMED:
+        /*
+         * A name that holds a reference is an alias of what it refers to, NT
+         * only overwrites the name itself if it's an Index() of a package.
+         */
+        if (!object_is_package_index(dst->inner_object))
+            dst = reference_unwind(dst);
         break;
     default:
         return UACPI_STATUS_INVALID_ARGUMENT;
@@ -2271,19 +2597,25 @@ static void object_replace_child(uacpi_object *parent, uacpi_object *new_child)
 
     src_obj = uacpi_unwrap_internal_reference(src);
 
-    new_obj = uacpi_create_object(UACPI_OBJECT_UNINITIALIZED);
-    if (uacpi_unlikely(new_obj == UACPI_NULL))
-        return UACPI_STATUS_OUT_OF_MEMORY;
+    if (object_is_written_in_place(dst->inner_object))
+        return object_assign_with_implicit_cast(
+            dst->inner_object, src_obj, UACPI_NULL
+        );
 
-    ret = uacpi_object_assign(new_obj, src_obj,
-                              UACPI_ASSIGN_BEHAVIOR_DEEP_COPY);
+    ret = object_copy_for_overwrite(src_obj, &new_obj);
     if (uacpi_unlikely_error(ret))
         return ret;
 
-    object_replace_child(dst, new_obj);
+    ret = check_no_reference_cycle(dst, new_obj);
+    if (uacpi_unlikely_error(ret)) {
+        uacpi_object_unref(new_obj);
+        return ret;
+    }
+
+    ret = object_replace_child(dst, new_obj);
     uacpi_object_unref(new_obj);
 
-    return UACPI_STATUS_OK;
+    return ret;
 }
 
 /*
@@ -2295,6 +2627,9 @@ static void object_replace_child(uacpi_object *parent, uacpi_object *new_child)
  *            case OVERWRITE the referenced object.
  * 3. NAME -> Store with implicit cast.
  * 4. RefOf -> Not allowed here.
+ *
+ * Unless the object that would get overwritten is one of the objects that NT
+ * always stores to instead, e.g. a field.
  */
 static uacpi_status store_to_reference(
     uacpi_object *dst, uacpi_object *src, uacpi_data_view *wtr_response
@@ -2317,6 +2652,14 @@ static uacpi_status store_to_reference(
         if (referenced_obj->type == UACPI_OBJECT_REFERENCE) {
             overwrite = dst->flags == UACPI_REFERENCE_KIND_ARG;
             dst = reference_unwind(referenced_obj);
+
+            if (overwrite && object_is_namespace_only(dst->inner_object)) {
+                uacpi_error(
+                    "attempted to overwrite %s object via an ArgX reference",
+                    uacpi_object_type_to_string(dst->inner_object->type)
+                );
+                return UACPI_STATUS_AML_INCOMPATIBLE_OBJECT_TYPE;
+            }
             break;
         }
 
@@ -2333,24 +2676,26 @@ static uacpi_status store_to_reference(
     src_obj = uacpi_unwrap_internal_reference(src);
     overwrite |= dst->inner_object->type == UACPI_OBJECT_UNINITIALIZED;
 
+    if (object_is_written_in_place(dst->inner_object))
+        overwrite = UACPI_FALSE;
+
     if (overwrite) {
         uacpi_status ret;
         uacpi_object *new_obj;
 
-        new_obj = uacpi_create_object(UACPI_OBJECT_UNINITIALIZED);
-        if (uacpi_unlikely(new_obj == UACPI_NULL))
-            return UACPI_STATUS_OUT_OF_MEMORY;
+        ret = object_copy_for_overwrite(src_obj, &new_obj);
+        if (uacpi_unlikely_error(ret))
+            return ret;
 
-        ret = uacpi_object_assign(new_obj, src_obj,
-                                  UACPI_ASSIGN_BEHAVIOR_DEEP_COPY);
+        ret = check_no_reference_cycle(dst, new_obj);
         if (uacpi_unlikely_error(ret)) {
             uacpi_object_unref(new_obj);
             return ret;
         }
 
-        object_replace_child(dst, new_obj);
+        ret = object_replace_child(dst, new_obj);
         uacpi_object_unref(new_obj);
-        return UACPI_STATUS_OK;
+        return ret;
     }
 
     return object_assign_with_implicit_cast(
@@ -2358,7 +2703,7 @@ static uacpi_status store_to_reference(
     );
 }
 
-static uacpi_status handle_ref_or_deref_of(struct execution_context *ctx)
+static uacpi_status handle_ref_of(struct execution_context *ctx)
 {
     struct op_context *op_ctx = ctx->cur_op_ctx;
     uacpi_object *dst, *src;
@@ -2369,45 +2714,6 @@ static uacpi_status handle_ref_or_deref_of(struct execution_context *ctx)
         dst = item_array_at(&op_ctx->items, 2)->obj;
     else
         dst = item_array_at(&op_ctx->items, 1)->obj;
-
-    if (op_ctx->op->code == UACPI_AML_OP_DerefOfOp) {
-        uacpi_bool was_a_reference = UACPI_FALSE;
-
-        if (src->type == UACPI_OBJECT_REFERENCE) {
-            was_a_reference = UACPI_TRUE;
-
-            /*
-             * Explicit dereferencing [DerefOf] behavior:
-             * Simply grabs the bottom-most object that is not a reference.
-             * This mimics the behavior of NT Acpi.sys: any DerfOf fetches
-             * the bottom-most reference. Note that this is different from
-             * ACPICA where DerefOf dereferences one level.
-             */
-            src = reference_unwind(src)->inner_object;
-        }
-
-        if (src->type == UACPI_OBJECT_BUFFER_INDEX) {
-            uacpi_buffer_index *buf_idx = &src->buffer_index;
-
-            dst->type = UACPI_OBJECT_INTEGER;
-            uacpi_memcpy_zerout(
-                &dst->integer, buffer_index_cursor(buf_idx),
-                sizeof(dst->integer), 1
-            );
-            return UACPI_STATUS_OK;
-        }
-
-        if (!was_a_reference) {
-            uacpi_error(
-                "invalid DerefOf argument: %s, expected a reference\n",
-                uacpi_object_type_to_string(src->type)
-            );
-            return UACPI_STATUS_AML_INCOMPATIBLE_OBJECT_TYPE;
-        }
-
-        return uacpi_object_assign(dst, src,
-                                   UACPI_ASSIGN_BEHAVIOR_SHALLOW_COPY);
-    }
 
     dst->type = UACPI_OBJECT_REFERENCE;
     dst->inner_object = src;
@@ -2466,7 +2772,7 @@ static uacpi_status do_binary_math(
         break;
     case UACPI_AML_OP_DivideOp:
         if (uacpi_unlikely(rhs == 0)) {
-            uacpi_error("attempted to divide by zero\n");
+            uacpi_error("attempted to divide by zero");
             return UACPI_STATUS_AML_BAD_ENCODING;
         }
         tgt1->integer = lhs / rhs;
@@ -2474,7 +2780,7 @@ static uacpi_status do_binary_math(
         break;
     case UACPI_AML_OP_ModOp:
         if (uacpi_unlikely(rhs == 0)) {
-            uacpi_error("attempted to calculate modulo of zero\n");
+            uacpi_error("attempted to calculate modulo of zero");
             return UACPI_STATUS_AML_BAD_ENCODING;
         }
         res = lhs % rhs;
@@ -2544,7 +2850,7 @@ static uacpi_status ensure_valid_idx(uacpi_object *obj, uacpi_size idx,
         return UACPI_STATUS_OK;
 
     uacpi_error(
-        "invalid index %zu, %s@%p has %zu elements\n",
+        "invalid index %zu, %s@%p has %zu elements",
         idx, uacpi_object_type_to_string(obj->type), obj, src_size
     );
     return UACPI_STATUS_AML_OUT_OF_BOUNDS_INDEX;
@@ -2626,7 +2932,7 @@ static uacpi_status handle_index(struct execution_context *ctx)
     default:
         uacpi_error(
             "invalid argument for Index: %s, "
-            "expected String/Buffer/Package\n",
+            "expected String/Buffer/Package",
             uacpi_object_type_to_string(src->type)
         );
         return UACPI_STATUS_AML_INCOMPATIBLE_OBJECT_TYPE;
@@ -2722,11 +3028,11 @@ static uacpi_status buffer_to_string(
         }
     }
 
-    // Comma for every value but one
-    final_size += buf->size - 1;
-
-    // Null terminator
-    final_size += 1;
+    /*
+     * Comma for every value but one and a null terminator, the latter being
+     * all there is for an empty buffer.
+     */
+    final_size += UACPI_MAX(buf->size, 1);
 
     str->data = uacpi_kernel_alloc(final_size);
     if (uacpi_unlikely(str->data == UACPI_NULL))
@@ -2752,6 +3058,7 @@ static uacpi_status buffer_to_string(
         if (i != buf->size - 1)
             *cursor++ = ',';
     }
+    *cursor = '\0';
 
     str->size = final_size;
     return UACPI_STATUS_OK;
@@ -2796,8 +3103,7 @@ static uacpi_status handle_to(struct execution_context *ctx)
 
     switch (op_ctx->op->code) {
     case UACPI_AML_OP_ToIntegerOp:
-        // NT always takes the first 8 bytes, even for revision 1
-        dst->integer = object_to_integer(src, 8);
+        dst->integer = object_to_integer(src, sizeof_int());
         break;
 
     case UACPI_AML_OP_ToHexStringOp:
@@ -2808,9 +3114,6 @@ static uacpi_status handle_to(struct execution_context *ctx)
             ret = integer_to_string(src->integer, dst->buffer, is_hex);
             break;
         } else if (src->type == UACPI_OBJECT_BUFFER) {
-            if (uacpi_unlikely(src->buffer->size == 0))
-                return make_null_string(dst->buffer);
-
             ret = buffer_to_string(src->buffer, dst->buffer, is_hex);
             break;
         }
@@ -2884,7 +3187,7 @@ static uacpi_status handle_mid(struct execution_context *ctx)
     if (uacpi_unlikely(src->type != UACPI_OBJECT_STRING &&
                        src->type != UACPI_OBJECT_BUFFER)) {
         uacpi_error(
-            "invalid argument for Mid: %s, expected String/Buffer\n",
+            "invalid argument for Mid: %s, expected String/Buffer",
             uacpi_object_type_to_string(src->type)
         );
         return UACPI_STATUS_AML_INCOMPATIBLE_OBJECT_TYPE;
@@ -2950,7 +3253,7 @@ static uacpi_status handle_concatenate(struct execution_context *ctx)
         if (uacpi_unlikely(dst_buf == UACPI_NULL))
             return UACPI_STATUS_OUT_OF_MEMORY;
 
-        arg1_as_int = object_to_integer(arg1, 8);
+        arg1_as_int = object_to_integer(arg1, int_size);
 
         uacpi_memcpy(dst_buf, &arg0->integer, int_size);
         uacpi_memcpy(dst_buf+ int_size, &arg1_as_int, int_size);
@@ -2963,7 +3266,8 @@ static uacpi_status handle_concatenate(struct execution_context *ctx)
         get_object_storage(arg1, &arg1_buf, UACPI_TRUE);
         buf_size = arg0_buf->size + arg1_buf.length;
 
-        dst_buf = uacpi_kernel_alloc(buf_size);
+        // Two empty buffers make an empty buffer, see make_null_buffer()
+        dst_buf = uacpi_kernel_alloc(UACPI_MAX(buf_size, 1));
         if (uacpi_unlikely(dst_buf == UACPI_NULL))
             return UACPI_STATUS_OUT_OF_MEMORY;
 
@@ -3112,7 +3416,7 @@ static uacpi_status handle_sizeof(struct execution_context *ctx)
     default:
         uacpi_error(
             "invalid argument for Sizeof: %s, "
-            "expected String/Buffer/Package\n",
+            "expected String/Buffer/Package",
             uacpi_object_type_to_string(src->type)
         );
         return UACPI_STATUS_AML_INCOMPATIBLE_OBJECT_TYPE;
@@ -3198,7 +3502,7 @@ static uacpi_status handle_bcd(struct execution_context *ctx)
         do {
             i -= 4;
             dst *= 10;
-            dst += (src >> i) & 0b1111;
+            dst += (src >> i) & 0xF;
         } while (i);
     } else {
         while (src != 0) {
@@ -3234,7 +3538,7 @@ static uacpi_status handle_unload(struct execution_context *ctx)
      * already existing objects, which should be good enough and mostly
      * transparent to the AML.
      */
-    uacpi_warn("refusing to unload a table from AML\n");
+    uacpi_warn("refusing to unload a table from AML");
     return UACPI_STATUS_OK;
 }
 
@@ -3323,7 +3627,7 @@ static uacpi_status handle_binary_logic(struct execution_context *ctx)
         // TODO: typecheck at parse time
         if (lhs->type != rhs->type) {
             uacpi_error(
-                "don't know how to do a logical comparison of '%s' and '%s'\n",
+                "don't know how to do a logical comparison of '%s' and '%s'",
                 uacpi_object_type_to_string(lhs->type),
                 uacpi_object_type_to_string(rhs->type)
             );
@@ -3449,14 +3753,14 @@ static uacpi_status parse_package_length(struct call_frame *frame,
 
     switch (marker_length) {
     case 1:
-        size = *data & 0b111111;
+        size = *data & 0x3F;
         break;
     case 2:
     case 3:
     case 4: {
         uacpi_u32 temp_byte = 0;
 
-        size = *data & 0b1111;
+        size = *data & 0xF;
         uacpi_memcpy(&temp_byte, data + 1, marker_length - 1);
 
         // marker_length - 1 is at most 3, so this shift is safe
@@ -3470,7 +3774,7 @@ static uacpi_status parse_package_length(struct call_frame *frame,
     out_pkg->end = out_pkg->begin + size;
     if (uacpi_unlikely(out_pkg->end < out_pkg->begin)) {
         uacpi_error(
-            "PkgLength overflow: start=%u, size=%u\n", out_pkg->begin, size
+            "PkgLength overflow: start=%u, size=%u", out_pkg->begin, size
         );
         return UACPI_STATUS_AML_BAD_ENCODING;
     }
@@ -3488,7 +3792,7 @@ static uacpi_status parse_package_length(struct call_frame *frame,
  */
 static void init_method_flags(uacpi_control_method *method, uacpi_u8 flags_byte)
 {
-    method->args = flags_byte & 0b111;
+    method->args = flags_byte & 0x7;
     method->is_serialized = (flags_byte >> 3) & 1;
     method->sync_level = flags_byte >> 4;
 }
@@ -3511,7 +3815,7 @@ static uacpi_status handle_create_method(struct execution_context *ctx)
                        pkg->end < method_begin_offset ||
                        pkg->end > this_method->size)) {
         uacpi_error(
-            "invalid method %.4s bounds [%u..%u] (parent size is %u)\n",
+            "invalid method %.4s bounds [%u..%u] (parent size is %u)",
             node->name.text, method_begin_offset, pkg->end, this_method->size
         );
         return UACPI_STATUS_AML_BAD_ENCODING;
@@ -3559,7 +3863,7 @@ static uacpi_status handle_create_mutex_or_event(struct execution_context *ctx)
 
         // bits 0-3: SyncLevel (0x00-0x0f), bits 4-7: Reserved (must be 0)
         dst->mutex->sync_level = item_array_at(&op_ctx->items, 1)->immediate;
-        dst->mutex->sync_level &= 0b1111;
+        dst->mutex->sync_level &= 0xF;
     } else {
         dst = item_array_at(&op_ctx->items, 1)->obj;
     }
@@ -3584,7 +3888,7 @@ static uacpi_status handle_event_ctl(struct execution_context *ctx)
     );
     if (uacpi_unlikely(obj->type != UACPI_OBJECT_EVENT)) {
         uacpi_error(
-            "%s: invalid argument '%s', expected an Event object\n",
+            "%s: invalid argument '%s', expected an Event object",
             op_ctx->op->name, uacpi_object_type_to_string(obj->type)
         );
         return UACPI_STATUS_AML_INCOMPATIBLE_OBJECT_TYPE;
@@ -3593,10 +3897,10 @@ static uacpi_status handle_event_ctl(struct execution_context *ctx)
     switch (op_ctx->op->code)
     {
     case UACPI_AML_OP_SignalOp:
-        uacpi_kernel_signal_event(obj->event->handle);
+        uacpi_signal_native_event(obj->event->handle);
         break;
     case UACPI_AML_OP_ResetOp:
-        uacpi_kernel_reset_event(obj->event->handle);
+        uacpi_reset_native_event(obj->event->handle);
         break;
     case UACPI_AML_OP_WaitOp: {
         uacpi_u64 timeout;
@@ -3606,9 +3910,19 @@ static uacpi_status handle_event_ctl(struct execution_context *ctx)
         if (timeout > 0xFFFF)
             timeout = 0xFFFF;
 
+        /*
+         * The namespace is unlocked while we wait, which makes it possible
+         * for someone else to get rid of the object, e.g. by overwriting it
+         * via CopyObject. All of the references that we have to it are gone
+         * if that happens, so take one that is ours alone.
+         */
+        uacpi_object_ref(obj);
+
         uacpi_namespace_write_unlock();
-        ret = uacpi_kernel_wait_for_event(obj->event->handle, timeout);
+        ret = uacpi_wait_for_native_event(obj->event->handle, timeout);
         uacpi_namespace_write_lock();
+
+        uacpi_object_unref(obj);
 
         /*
          * The return value here is inverted, we return 0 for success and Ones
@@ -3635,7 +3949,7 @@ static uacpi_status handle_mutex_ctl(struct execution_context *ctx)
     );
     if (uacpi_unlikely(obj->type != UACPI_OBJECT_MUTEX)) {
         uacpi_error(
-            "%s: invalid argument '%s', expected a Mutex object\n",
+            "%s: invalid argument '%s', expected a Mutex object",
             op_ctx->op->name, uacpi_object_type_to_string(obj->type)
         );
         return UACPI_STATUS_AML_INCOMPATIBLE_OBJECT_TYPE;
@@ -3653,7 +3967,7 @@ static uacpi_status handle_mutex_ctl(struct execution_context *ctx)
         if (uacpi_unlikely(ctx->sync_level > obj->mutex->sync_level)) {
             uacpi_warn(
                 "ignoring attempt to acquire mutex @%p with a lower sync level "
-                "(%d < %d)\n", obj->mutex, obj->mutex->sync_level,
+                "(%d < %d)", obj->mutex, obj->mutex->sync_level,
                 ctx->sync_level
             );
             break;
@@ -3670,18 +3984,28 @@ static uacpi_status handle_mutex_ctl(struct execution_context *ctx)
             break;
         }
 
-        ret = uacpi_acquire_aml_mutex(obj->mutex, timeout);
-        if (uacpi_unlikely_error(ret))
-            break;
+        /*
+         * The namespace is unlocked while we wait for the mutex, which makes
+         * it possible for someone else to get rid of the object, e.g. by
+         * overwriting it via CopyObject. All of the references that we have
+         * to it are gone if that happens, so take one that is ours alone.
+         */
+        uacpi_object_ref(obj);
 
-        ret = held_mutexes_array_push(&ctx->held_mutexes, obj->mutex);
-        if (uacpi_unlikely_error(ret)) {
-            uacpi_release_aml_mutex(obj->mutex);
-            return ret;
+        ret = uacpi_acquire_aml_mutex(obj->mutex, timeout);
+        if (uacpi_likely_success(ret)) {
+            ret = held_mutexes_array_push(&ctx->held_mutexes, obj->mutex);
+            if (uacpi_unlikely_error(ret)) {
+                uacpi_release_aml_mutex(obj->mutex);
+                uacpi_object_unref(obj);
+                return ret;
+            }
+
+            ctx->sync_level = obj->mutex->sync_level;
+            *return_value = 0;
         }
 
-        ctx->sync_level = obj->mutex->sync_level;
-        *return_value = 0;
+        uacpi_object_unref(obj);
         break;
     }
 
@@ -3691,7 +4015,7 @@ static uacpi_status handle_mutex_ctl(struct execution_context *ctx)
         if (!uacpi_this_thread_owns_aml_mutex(obj->mutex)) {
             uacpi_warn(
                 "attempted to release not-previously-acquired mutex object "
-                "@%p (%p)\n", obj->mutex, obj->mutex->handle
+                "@%p (%p)", obj->mutex, obj->mutex->handle
             );
             break;
         }
@@ -3741,7 +4065,7 @@ static uacpi_status handle_notify(struct execution_context *ctx)
         path = uacpi_namespace_node_generate_absolute_path(node);
         uacpi_warn(
             "ignoring firmware Notify(%s, 0x%"UACPI_PRIX64") request, "
-            "no listeners\n", path, UACPI_FMT64(value)
+            "no listeners", path, UACPI_FMT64(value)
         );
         uacpi_free_dynamic_string(path);
 
@@ -3749,7 +4073,7 @@ static uacpi_status handle_notify(struct execution_context *ctx)
     }
 
     if (ret == UACPI_STATUS_INVALID_ARGUMENT) {
-        uacpi_error("Notify() called on an invalid object %.4s\n",
+        uacpi_error("Notify() called on an invalid object %.4s",
                     node->name.text);
         return UACPI_STATUS_AML_INCOMPATIBLE_OBJECT_TYPE;
     }
@@ -3844,18 +4168,118 @@ static uacpi_status field_byte_size(
     return UACPI_STATUS_OK;
 }
 
+static uacpi_status handle_deref_of(struct execution_context *ctx)
+{
+    uacpi_object *src, *unwound_src, *dst;
+    uacpi_object_type read_type;
+    bool is_field;
+    uacpi_status ret;
+
+    struct op_context *op_ctx = ctx->cur_op_ctx;
+
+    src = item_array_at(&op_ctx->items, 0)->obj;
+    dst = item_array_at(&op_ctx->items, 1)->obj;
+
+    if (src->type == UACPI_OBJECT_BUFFER_INDEX) {
+        uacpi_buffer_index *buf_idx = &src->buffer_index;
+
+        dst->type = UACPI_OBJECT_INTEGER;
+        uacpi_memcpy_zerout(
+            &dst->integer, buffer_index_cursor(buf_idx),
+            sizeof(dst->integer), 1
+        );
+        return UACPI_STATUS_OK;
+    }
+
+    /*
+     * Explicit dereferencing [DerefOf] behavior:
+     * Simply grabs the bottom-most object that is not a reference.
+     * This mimics the behavior of NT Acpi.sys: any DerfOf fetches
+     * the bottom-most reference. Note that this is different from
+     * ACPICA where DerefOf dereferences one level.
+     */
+    unwound_src = reference_unwind(src)->inner_object;
+    is_field = uacpi_object_is_one_of(
+        unwound_src,
+        UACPI_OBJECT_BUFFER_FIELD_BIT | UACPI_OBJECT_FIELD_UNIT_BIT
+    );
+
+    /*
+     * If the object is a field, find out how to read it and transform this
+     * DerefOf into a field read op. Otherwise, simply assign this object to the
+     * destination.
+     */
+    if (is_field) {
+        uacpi_aml_op new_op;
+
+        ret = field_get_read_type(unwound_src, &read_type);
+        if (uacpi_unlikely_error(ret)) {
+            uacpi_error(
+                "unable to perform a read from field %p: "
+                "parent opregion gone", unwound_src
+            );
+            return ret;
+        }
+
+        switch (read_type) {
+        case UACPI_OBJECT_BUFFER:
+            new_op = UACPI_AML_OP_InternalOpReadFieldAsBuffer;
+            break;
+        case UACPI_OBJECT_INTEGER:
+            new_op = UACPI_AML_OP_InternalOpReadFieldAsInteger;
+            break;
+        default:
+            return UACPI_STATUS_INVALID_ARGUMENT;
+        }
+
+        op_ctx->op = uacpi_get_op_spec(new_op);
+        op_ctx->pc = 0;
+
+        uacpi_object_ref(unwound_src);
+        item_array_at(&op_ctx->items, 0)->obj = unwound_src;
+        uacpi_object_unref(src);
+
+        /*
+         * A proper destination object will be allocated by the op we have just
+         * switched to. This one is not needed anymore.
+         */
+        uacpi_object_unref(dst);
+        item_array_pop(&op_ctx->items);
+
+        return UACPI_STATUS_OK;
+    }
+
+    return uacpi_object_assign(
+        dst, unwound_src,
+        UACPI_ASSIGN_BEHAVIOR_SHALLOW_COPY
+    );
+}
+
 static uacpi_status handle_field_read(struct execution_context *ctx)
 {
     uacpi_status ret;
     struct op_context *op_ctx = ctx->cur_op_ctx;
-    struct uacpi_namespace_node *node;
+    struct item *src_item;
     uacpi_object *src_obj, *dst_obj;
     uacpi_size dst_size;
     void *dst = UACPI_NULL;
     uacpi_data_view wtr_response = { 0 };
 
-    node = item_array_at(&op_ctx->items, 0)->node;
-    src_obj = uacpi_namespace_node_get_object(node);
+    src_item = item_array_at(&op_ctx->items, 0);
+
+    /*
+     * Source may be a namespace node or an object depending on how we ended up
+     * here, check explicitly.
+     */
+    if (src_item->type == ITEM_NAMESPACE_NODE) {
+        uacpi_namespace_node *node;
+
+        node = item_array_at(&op_ctx->items, 0)->node;
+        src_obj = uacpi_namespace_node_get_object(node);
+    } else {
+        src_obj = src_item->obj;
+    }
+
     dst_obj = item_array_at(&op_ctx->items, 1)->obj;
 
     if (op_ctx->op->code == UACPI_AML_OP_InternalOpReadFieldAsBuffer) {
@@ -3931,9 +4355,15 @@ static uacpi_status handle_create_buffer_field(struct execution_context *ctx)
 
         field->bit_index = idx_obj->integer;
 
-        if (uacpi_unlikely(!len_obj->integer ||
-                            len_obj->integer > 0xFFFFFFFF)) {
-            uacpi_error("invalid bit field length (%u)\n", field->bit_length);
+        /*
+         * NT allows a length of 0, the result is a buffer field that's never
+         * read from or written to.
+         */
+        if (uacpi_unlikely(len_obj->integer > 0xFFFFFFFF)) {
+            uacpi_error(
+                "invalid bit field length (%"UACPI_PRIu64")",
+                UACPI_FMT64(len_obj->integer)
+            );
             return UACPI_STATUS_AML_BAD_ENCODING;
         }
 
@@ -3975,7 +4405,7 @@ static uacpi_status handle_create_buffer_field(struct execution_context *ctx)
     if (uacpi_unlikely((field->bit_index + field->bit_length) >
                        src_buf->size * 8)) {
         uacpi_error(
-            "invalid buffer field: bits [%zu..%zu], buffer size is %zu bytes\n",
+            "invalid buffer field: bits [%zu..%zu], buffer size is %zu bytes",
             field->bit_index, field->bit_index + field->bit_length,
             src_buf->size
         );
@@ -3997,16 +4427,17 @@ static uacpi_status handle_control_flow(struct execution_context *ctx)
     struct call_frame *frame = ctx->cur_frame;
     struct op_context *op_ctx = ctx->cur_op_ctx;
 
-    if (uacpi_unlikely(frame->last_while == UACPI_NULL)) {
+    if (uacpi_unlikely(frame->last_while_idx_plus_one == 0)) {
         uacpi_error(
-            "attempting to %s outside of a While block\n",
+            "attempting to %s outside of a While block",
             op_ctx->op->code == UACPI_AML_OP_BreakOp ? "Break" : "Continue"
         );
         return UACPI_STATUS_AML_BAD_ENCODING;
     }
 
     for (;;) {
-        if (ctx->cur_block != frame->last_while) {
+        if (code_block_array_size(&frame->code_blocks) >
+            frame->last_while_idx_plus_one) {
             frame_reset_post_end_block(ctx, ctx->cur_block->type);
             continue;
         }
@@ -4151,14 +4582,14 @@ static inline void trace_op(
 )
 {
     uacpi_debug(
-        "%s OP '%s' (0x%04X)\n",
+        "%s OP '%s' (0x%04X)",
         op_trace_action_types[action], op->name, op->code
     );
 }
 
 static inline void trace_pop(uacpi_u8 pop)
 {
-    uacpi_debug("    pOP: %s (0x%02X)\n", uacpi_parse_op_to_string(pop), pop);
+    uacpi_debug("    pOP: %s (0x%02X)", uacpi_parse_op_to_string(pop), pop);
 }
 
 static uacpi_status frame_push_args(struct call_frame *frame,
@@ -4204,7 +4635,6 @@ static uacpi_status frame_setup_base_scope(struct call_frame *frame,
     block->node = scope;
     block->begin = 0;
     block->end = method->size;
-    frame->method = method;
     frame->cur_scope = scope;
     return UACPI_STATUS_OK;
 }
@@ -4275,7 +4705,7 @@ static uacpi_status store_to_target(
         }
         UACPI_FALLTHROUGH;
     default:
-        uacpi_error("attempted to store to an invalid target: %s\n",
+        uacpi_error("attempted to store to an invalid target: %s",
                     uacpi_object_type_to_string(dst->type));
         ret = UACPI_STATUS_AML_INCOMPATIBLE_OBJECT_TYPE;
     }
@@ -4334,7 +4764,6 @@ static uacpi_status handle_inc_dec(struct execution_context *ctx)
 {
     uacpi_object *src, *dst;
     struct op_context *op_ctx = ctx->cur_op_ctx;
-    uacpi_bool field_allowed = UACPI_FALSE;
     uacpi_object_type true_src_type;
     uacpi_status ret;
 
@@ -4344,15 +4773,9 @@ static uacpi_status handle_inc_dec(struct execution_context *ctx)
     if (src->type == UACPI_OBJECT_REFERENCE) {
         /*
          * Increment/Decrement are the only two operators that modify the value
-         * in-place, thus we need very specific dereference rules here.
-         *
-         * Reading buffer fields & field units is only allowed if we were passed
-         * a namestring directly as opposed to some nested reference chain
-         * containing a field at the bottom.
+         * in-place. Same as NT, fields are read no matter how many references
+         * it takes to get to them, the result is written back the same way.
          */
-        if (src->flags == UACPI_REFERENCE_KIND_NAMED)
-            field_allowed = src->inner_object->type != UACPI_OBJECT_REFERENCE;
-
         src = reference_unwind(src)->inner_object;
     } // else buffer index
 
@@ -4364,9 +4787,6 @@ static uacpi_status handle_inc_dec(struct execution_context *ctx)
         break;
     case UACPI_OBJECT_FIELD_UNIT:
     case UACPI_OBJECT_BUFFER_FIELD:
-        if (uacpi_unlikely(!field_allowed))
-            goto out_bad_type;
-
         ret = field_get_read_type(src, &true_src_type);
         if (uacpi_unlikely_error(ret))
             goto out_bad_type;
@@ -4399,7 +4819,7 @@ static uacpi_status handle_inc_dec(struct execution_context *ctx)
     return UACPI_STATUS_OK;
 
 out_bad_type:
-    uacpi_error("Increment/Decrement: invalid object type '%s'\n",
+    uacpi_error("Increment/Decrement: invalid object type '%s'",
                 uacpi_object_type_to_string(true_src_type));
     return UACPI_STATUS_AML_INCOMPATIBLE_OBJECT_TYPE;
 }
@@ -4412,6 +4832,7 @@ static uacpi_status enter_method(
     uacpi_status ret = UACPI_STATUS_OK;
 
     uacpi_shareable_ref(method);
+    new_frame->method = method;
 
     if (!method->is_serialized)
         return ret;
@@ -4419,7 +4840,7 @@ static uacpi_status enter_method(
     if (uacpi_unlikely(ctx->sync_level > method->sync_level)) {
         uacpi_error(
             "cannot invoke method @%p, sync level %d is too low "
-            "(current is %d)\n",
+            "(current is %d)",
             method, method->sync_level, ctx->sync_level
         );
         return UACPI_STATUS_AML_SYNC_LEVEL_TOO_HIGH;
@@ -4583,12 +5004,14 @@ static uacpi_aml_op op_decode_aml_op(struct op_context *op_ctx)
 
 // MSVC doesn't support __VA_OPT__ so we do this weirdness
 #define EXEC_OP_DO_LVL(lvl, reason, ...)                              \
-    uacpi_##lvl("Op 0x%04X ('%s'): "reason"\n",                       \
+    uacpi_##lvl("Op 0x%04X ('%s'): "reason,                           \
                 op_ctx->op->code, op_ctx->op->name __VA_ARGS__)
 
 #define EXEC_OP_DO_ERR(reason, ...) EXEC_OP_DO_LVL(error, reason, __VA_ARGS__)
 #define EXEC_OP_DO_WARN(reason, ...) EXEC_OP_DO_LVL(warn, reason, __VA_ARGS__)
 
+#define EXEC_OP_ERR_3(reason, arg0, arg1, arg2) \
+    EXEC_OP_DO_ERR(reason, ,arg0, arg1, arg2)
 #define EXEC_OP_ERR_2(reason, arg0, arg1) EXEC_OP_DO_ERR(reason, ,arg0, arg1)
 #define EXEC_OP_ERR_1(reason, arg0) EXEC_OP_DO_ERR(reason, ,arg0)
 #define EXEC_OP_ERR(reason) EXEC_OP_DO_ERR(reason)
@@ -4781,7 +5204,7 @@ static void trace_named_object_lookup_or_creation_failure(
     const uacpi_char *middle_part = UACPI_NULL;
     const uacpi_char *prefix_path = UACPI_NULL;
     uacpi_char *requested_path = UACPI_NULL;
-    uacpi_size length;
+    uacpi_size length = 0;
     uacpi_bool is_create;
 
     is_create = op == UACPI_PARSE_OP_CREATE_NAMESTRING ||
@@ -4824,13 +5247,13 @@ static void trace_named_object_lookup_or_creation_failure(
         uacpi_log_lvl(
             level,
             "unable to %s named object '%s' within (or above) "
-            "scope '%s': %s\n", action, requested_path_to_print,
+            "scope '%s': %s", action, requested_path_to_print,
             prefix_path, uacpi_status_to_string(ret)
         );
     } else {
         uacpi_log_lvl(
             level,
-            "unable to %s named object '%s%s%s': %s\n",
+            "unable to %s named object '%s%s%s': %s",
             action, prefix_path, middle_part,
             requested_path_to_print, uacpi_status_to_string(ret)
         );
@@ -4861,7 +5284,8 @@ enum op_handler {
     OP_HANDLER_CREATE_METHOD,
     OP_HANDLER_COPY_OBJECT_OR_STORE,
     OP_HANDLER_INC_DEC,
-    OP_HANDLER_REF_OR_DEREF_OF,
+    OP_HANDLER_REF_OF,
+    OP_HANDLER_DEREF_OF,
     OP_HANDLER_LOGICAL_NOT,
     OP_HANDLER_BINARY_LOGIC,
     OP_HANDLER_NAMED_OBJECT,
@@ -4915,7 +5339,8 @@ static uacpi_status (*op_handlers[])(struct execution_context *ctx) = {
     [OP_HANDLER_CREATE_MUTEX_OR_EVENT] = handle_create_mutex_or_event,
     [OP_HANDLER_COPY_OBJECT_OR_STORE] = handle_copy_object_or_store,
     [OP_HANDLER_INC_DEC] = handle_inc_dec,
-    [OP_HANDLER_REF_OR_DEREF_OF] = handle_ref_or_deref_of,
+    [OP_HANDLER_REF_OF] = handle_ref_of,
+    [OP_HANDLER_DEREF_OF] = handle_deref_of,
     [OP_HANDLER_LOGICAL_NOT] = handle_logical_not,
     [OP_HANDLER_BINARY_LOGIC] = handle_binary_logic,
     [OP_HANDLER_BUFFER] = handle_buffer,
@@ -5000,8 +5425,8 @@ static uacpi_u8 handler_idx_of_op[0x100] = {
     [UACPI_AML_OP_IncrementOp] = OP_HANDLER_INC_DEC,
     [UACPI_AML_OP_DecrementOp] = OP_HANDLER_INC_DEC,
 
-    [UACPI_AML_OP_RefOfOp] = OP_HANDLER_REF_OR_DEREF_OF,
-    [UACPI_AML_OP_DerefOfOp] = OP_HANDLER_REF_OR_DEREF_OF,
+    [UACPI_AML_OP_RefOfOp] = OP_HANDLER_REF_OF,
+    [UACPI_AML_OP_DerefOfOp] = OP_HANDLER_DEREF_OF,
 
     [UACPI_AML_OP_LnotOp] = OP_HANDLER_LOGICAL_NOT,
 
@@ -5012,6 +5437,7 @@ static uacpi_u8 handler_idx_of_op[0x100] = {
     [UACPI_AML_OP_LLessOp] = OP_HANDLER_BINARY_LOGIC,
 
     [UACPI_AML_OP_InternalOpNamedObject] = OP_HANDLER_NAMED_OBJECT,
+    [UACPI_AML_OP_InternalOpDerefNamedObject] = OP_HANDLER_DEREF_OF,
 
     [UACPI_AML_OP_BufferOp] = OP_HANDLER_BUFFER,
 
@@ -5063,7 +5489,7 @@ static uacpi_u8 handler_idx_of_op[0x100] = {
 
 static uacpi_u8 handler_idx_of_ext_op[0x100] = {
     [EXT_OP_IDX(UACPI_AML_OP_CreateFieldOp)] = OP_HANDLER_CREATE_BUFFER_FIELD,
-    [EXT_OP_IDX(UACPI_AML_OP_CondRefOfOp)] = OP_HANDLER_REF_OR_DEREF_OF,
+    [EXT_OP_IDX(UACPI_AML_OP_CondRefOfOp)] = OP_HANDLER_REF_OF,
     [EXT_OP_IDX(UACPI_AML_OP_OpRegionOp)] = OP_HANDLER_CREATE_OP_REGION,
     [EXT_OP_IDX(UACPI_AML_OP_DeviceOp)] = OP_HANDLER_CODE_BLOCK,
     [EXT_OP_IDX(UACPI_AML_OP_ProcessorOp)] = OP_HANDLER_CODE_BLOCK,
@@ -5132,7 +5558,7 @@ static uacpi_status prepare_method_call(
         arg_count = args ? args->count : 0;
         if (uacpi_unlikely(arg_count != method->args)) {
             uacpi_error(
-                "invalid number of arguments %zu to call %.4s, expected %d\n",
+                "invalid number of arguments %zu to call %.4s, expected %d",
                 args ? args->count : 0, node->name.text, method->args
             );
 
@@ -5291,6 +5717,20 @@ static uacpi_status exec_op(struct execution_context *ctx)
             emit_op_skip_warn(op_ctx);
             break;
 
+        case UACPI_PARSE_OP_TARGET: {
+            uacpi_aml_op next_op;
+
+            /*
+             * Target := SuperName | NullName, and a null target has no use
+             * for an object, so don't bother executing it as ZeroOp.
+             */
+            if (peek_next_op(frame, &next_op) == 1 &&
+                next_op == UACPI_AML_OP_ZeroOp) {
+                frame->code_offset++;
+                break;
+            }
+            UACPI_FALLTHROUGH;
+        }
         case UACPI_PARSE_OP_SIMPLE_NAME:
         case UACPI_PARSE_OP_SUPERNAME:
         case UACPI_PARSE_OP_SUPERNAME_OR_UNRESOLVED:
@@ -5301,7 +5741,6 @@ static uacpi_status exec_op(struct execution_context *ctx)
         case UACPI_PARSE_OP_OPERAND:
         case UACPI_PARSE_OP_STRING:
         case UACPI_PARSE_OP_COMPUTATIONAL_DATA:
-        case UACPI_PARSE_OP_TARGET:
             /*
              * Preempt this op parsing for now as we wait for the dynamic arg
              * to be parsed.
@@ -5381,7 +5820,7 @@ static uacpi_status exec_op(struct execution_context *ctx)
             break;
 
         case UACPI_PARSE_OP_TYPECHECK: {
-            enum uacpi_object_type expected_type;
+            uacpi_object_type expected_type;
 
             expected_type = op_decode_byte(op_ctx);
 
@@ -5395,11 +5834,43 @@ static uacpi_status exec_op(struct execution_context *ctx)
             break;
         }
 
-        case UACPI_PARSE_OP_BAD_OPCODE:
-        case UACPI_PARSE_OP_UNREACHABLE:
-            EXEC_OP_ERR("invalid/unexpected opcode");
-            ret = UACPI_STATUS_AML_INVALID_OPCODE;
+        case UACPI_PARSE_OP_TYPECHECK_ONE_OF: {
+            uacpi_object_type_bits expected_mask = 0;
+            uacpi_bool one_of;
+            uacpi_object_type type, types[4];
+            uacpi_u8 num_types, i;
+
+            num_types = op_decode_byte(op_ctx);
+            for (i = 0; i < num_types; i++) {
+                type = op_decode_byte(op_ctx);
+                if (i < UACPI_ARRAY_SIZE(types))
+                    types[i] = type;
+
+                expected_mask |= 1u << type;
+            }
+
+            one_of = uacpi_object_is_one_of(item->obj, expected_mask);
+            if (uacpi_likely(one_of))
+                break;
+
+            ret = UACPI_STATUS_AML_INCOMPATIBLE_OBJECT_TYPE;
+
+            if (i == 2) {
+                EXEC_OP_ERR_3(
+                    "bad object type: expected one of %s/%s, got %s!",
+                    uacpi_object_type_to_string(types[0]),
+                    uacpi_object_type_to_string(types[1]),
+                    uacpi_object_type_to_string(item->obj->type)
+                );
+                break;
+            }
+
+            EXEC_OP_ERR_2(
+                "bad object type: expected one of 0x%08X, got %s!",
+                 expected_mask, uacpi_object_type_to_string(item->obj->type)
+            );
             break;
+        }
 
         case UACPI_PARSE_OP_AML_PC_DECREMENT:
             frame->code_offset--;
@@ -5554,7 +6025,8 @@ static uacpi_status exec_op(struct execution_context *ctx)
                     ret = UACPI_STATUS_AML_UNDEFINED_REFERENCE;
             }
 
-            if (behavior == RESOLVE_CREATE_LAST_NAMESEG_FAIL_IF_EXISTS &&
+            if (uacpi_likely_success(ret) &&
+                behavior == RESOLVE_CREATE_LAST_NAMESEG_FAIL_IF_EXISTS &&
                 !frame->method->named_objects_persist)
                 item->node->flags |= UACPI_NAMESPACE_NODE_FLAG_TEMPORARY;
 
@@ -5577,6 +6049,10 @@ static uacpi_status exec_op(struct execution_context *ctx)
         case UACPI_PARSE_OP_INSTALL_NAMESPACE_NODE:
             item = item_array_at(&op_ctx->items, op_decode_byte(op_ctx));
             ret = do_install_node_item(frame, item);
+            if (uacpi_unlikely_error(ret) && item->node != UACPI_NULL) {
+                uacpi_object_unref(item->node->object);
+                item->node->object = UACPI_NULL;
+            }
             break;
 
         case UACPI_PARSE_OP_OBJECT_TRANSFER_TO_PREV:
@@ -5616,7 +6092,7 @@ static uacpi_status exec_op(struct execution_context *ctx)
                 break;
 
             default:
-                EXEC_OP_ERR_1("don't know how to copy/transfer object to %d",
+                EXEC_OP_ERR_1("don't know how to copy/transfer object to %u",
                               prev_op);
                 ret = UACPI_STATUS_INVALID_ARGUMENT;
                 break;
@@ -5656,6 +6132,10 @@ static uacpi_status exec_op(struct execution_context *ctx)
                 src = item->obj;
             }
 
+            // Null target
+            if (dst == UACPI_NULL)
+                break;
+
             ret = store_to_target(dst, src, UACPI_NULL);
             break;
         }
@@ -5673,6 +6153,12 @@ static uacpi_status exec_op(struct execution_context *ctx)
 
             item_array_pop(&op_ctx->items);
             item = item_array_last(&op_ctx->items);
+
+            // An Index() of a package must keep referring to the same slot
+            if (object_is_package_index(item->obj)) {
+                uacpi_object_unref(temp);
+                break;
+            }
 
             if (op == UACPI_PARSE_OP_OBJECT_CONVERT_TO_SHALLOW_COPY)
                 behavior = UACPI_ASSIGN_BEHAVIOR_SHALLOW_COPY;
@@ -5747,6 +6233,23 @@ static uacpi_status exec_op(struct execution_context *ctx)
                 break;
             }
 
+            /*
+             * A named object that holds a reference is an alias of whatever
+             * it refers to on NT, so reading it reads that instead.
+             */
+            case UACPI_OBJECT_REFERENCE:
+            case UACPI_OBJECT_BUFFER_INDEX:
+                if (!op_wants_term_arg_or_operand(prev_op))
+                    break;
+
+                uacpi_object_ref(obj);
+                uacpi_namespace_node_unref(item->node);
+                item->obj = obj;
+                item->type = ITEM_OBJECT;
+
+                new_op = UACPI_AML_OP_InternalOpDerefNamedObject;
+                break;
+
             case UACPI_OBJECT_BUFFER_FIELD:
             case UACPI_OBJECT_FIELD_UNIT: {
                 uacpi_object_type type;
@@ -5764,7 +6267,7 @@ static uacpi_status exec_op(struct execution_context *ctx)
 
                     uacpi_error(
                         "unable to perform a read from field %s: "
-                        "parent opregion gone\n", field_path
+                        "parent opregion gone", field_path
                     );
                     uacpi_free_absolute_path(field_path);
                 }
@@ -5792,16 +6295,16 @@ static uacpi_status exec_op(struct execution_context *ctx)
         }
 
         case UACPI_PARSE_OP_SWITCH_TO_NEXT_IF_EQUALS: {
-            uacpi_aml_op op, target_op;
+            uacpi_aml_op next_op, target_op;
             uacpi_u32 cur_offset;
             uacpi_u8 op_length;
 
             cur_offset = frame->code_offset;
             apply_tracked_pkg(frame, op_ctx);
-            op_length = peek_next_op(frame, &op);
+            op_length = peek_next_op(frame, &next_op);
 
             target_op = op_decode_aml_op(op_ctx);
-            if (op_length == 0 || op != target_op) {
+            if (op_length == 0 || next_op != target_op) {
                 // Revert tracked package
                 frame->code_offset = cur_offset;
                 break;
@@ -5827,7 +6330,7 @@ static uacpi_status exec_op(struct execution_context *ctx)
         }
 
         default:
-            EXEC_OP_ERR_1("unhandled parser op '%d'", op);
+            EXEC_OP_ERR_1("unhandled parser op '%u'", op);
             ret = UACPI_STATUS_UNIMPLEMENTED;
             break;
         }
@@ -5852,7 +6355,10 @@ static void ctx_reload_post_ret(struct execution_context *ctx)
     refresh_ctx_pointers(ctx);
 }
 
-static void trace_method_abort(struct code_block *block, uacpi_size depth)
+static void trace_method_abort(
+    struct code_block *block, uacpi_size depth,
+    uacpi_u32 aml_offset, uacpi_u32 method_size, const uacpi_char *op
+)
 {
     static const uacpi_char *unknown_path = "<unknown>";
     uacpi_char oom_absolute_path[9] = "<?>.";
@@ -5867,7 +6373,10 @@ static void trace_method_abort(struct code_block *block, uacpi_size depth)
         absolute_path = unknown_path;
     }
 
-    uacpi_error("    #%zu in %s()\n", depth, absolute_path);
+    uacpi_error(
+        "    #%zu in %s()+%u/%u at %s",
+        depth, absolute_path, aml_offset, method_size, op
+    );
 
     if (absolute_path != oom_absolute_path && absolute_path != unknown_path)
         uacpi_free_dynamic_string(absolute_path);
@@ -5887,8 +6396,11 @@ static void stack_unwind(struct execution_context *ctx)
     if (depth != 0) {
         uacpi_size idx = 0;
         uacpi_bool table_level_code;
+        const struct uacpi_op_spec *op;
+        const uacpi_char *op_name;
 
         do {
+            op = UACPI_NULL;
             table_level_code = ctx->cur_frame->method->named_objects_persist;
 
             if (table_level_code && idx != 0)
@@ -5900,11 +6412,44 @@ static void stack_unwind(struct execution_context *ctx)
                  */
                 break;
 
-            while (op_context_array_size(&ctx->cur_frame->pending_ops) != 0)
+            while (op_context_array_size(&ctx->cur_frame->pending_ops) != 0) {
+                if (op == UACPI_NULL)
+                    op = op_context_array_last(
+                        &ctx->cur_frame->pending_ops
+                    )->op;
+
                 pop_op(ctx);
+            }
+
+            /*
+             * For the very first frame, fetch the opcode from the execution
+             * context directly if we got nothing from the pending_ops array.
+             * The reason we do this is because in case this was an invalid
+             * opcode it won't actually end up in the pending_ops array at all.
+             * This is only possible for the first frame, since all the frames
+             * below are guaranteed to be either in MethodCallOp or
+             * Load{Table}Op.
+             */
+            if (op == UACPI_NULL && idx == 0)
+                op = ctx->cur_op;
+
+            if (uacpi_likely(op != UACPI_NULL)) {
+                op_name = op->name;
+
+                if (op_is_internal(op))
+                    /*
+                     * All internal OPs are prefixed with this, strip to
+                     * make them look nicer in the backtrace.
+                     */
+                    op_name += sizeof("InternalOp") - 1;
+            } else {
+                op_name = "<unknown>";
+            }
 
             trace_method_abort(
-                code_block_array_at(&ctx->cur_frame->code_blocks, 0), idx
+                code_block_array_at(&ctx->cur_frame->code_blocks, 0), idx,
+                ctx->cur_frame->code_offset, ctx->cur_frame->method->size,
+                op_name
             );
 
             should_stop = idx++ == 0 && table_level_code;
@@ -5982,7 +6527,7 @@ uacpi_status uacpi_execute_control_method(
         continue;
 
     handle_method_abort:
-        uacpi_error("aborting %s due to previous error: %s\n",
+        uacpi_error("aborting %s due to previous error: %s",
                     ctx->cur_frame->method->named_objects_persist ?
                         "table load" : "method invocation",
                     uacpi_status_to_string(ret));
@@ -6027,7 +6572,7 @@ uacpi_status uacpi_osi(uacpi_handle handle, uacpi_object *retval)
 
     arg = uacpi_unwrap_internal_reference(ctx->cur_frame->args[0]);
     if (arg->type != UACPI_OBJECT_STRING) {
-        uacpi_error("_OSI: invalid argument type %s, expected a String\n",
+        uacpi_error("_OSI: invalid argument type %s, expected a String",
                     uacpi_object_type_to_string(arg->type));
         return UACPI_STATUS_AML_INCOMPATIBLE_OBJECT_TYPE;
     }
@@ -6043,7 +6588,7 @@ uacpi_status uacpi_osi(uacpi_handle handle, uacpi_object *retval)
 
     retval->integer = is_supported ? ones() : 0;
 
-    uacpi_trace("_OSI(%s) => reporting as %ssupported\n",
+    uacpi_trace("_OSI(%s) => reporting as %ssupported",
                 arg->buffer->text, is_supported ? "" : "un");
     return UACPI_STATUS_OK;
 }

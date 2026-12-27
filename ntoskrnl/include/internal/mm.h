@@ -8,7 +8,9 @@ extern "C" {
 
 /* TYPES *********************************************************************/
 
-struct _EPROCESS;
+extern ULONG_PTR ExPoolCodeStart, ExPoolCodeEnd;
+extern ULONG_PTR MmPoolCodeStart, MmPoolCodeEnd;
+extern ULONG_PTR MmPteCodeStart, MmPteCodeEnd;
 
 extern PMMSUPPORT MmKernelAddressSpace;
 extern PFN_COUNT MiFreeSwapPages;
@@ -27,9 +29,6 @@ extern LIST_ENTRY MmLoadedUserImageList;
 extern KMUTANT MmSystemLoadLock;
 
 extern ULONG MmNumberOfPagingFiles;
-
-extern SIZE_T MmTotalNonPagedPoolQuota;
-extern SIZE_T MmTotalPagedPoolQuota;
 
 extern PVOID MmUnloadedDrivers;
 extern PVOID MmLastUnloadedDrivers;
@@ -51,7 +50,7 @@ extern PMMPTE MmDebugPte; // internal
 
 extern KSPIN_LOCK MmPfnLock;
 
-struct _KTRAP_FRAME;
+//struct _KTRAP_FRAME;
 struct _EPROCESS;
 struct _MM_RMAP_ENTRY;
 typedef ULONG_PTR SWAPENTRY;
@@ -107,7 +106,6 @@ typedef ULONG_PTR SWAPENTRY;
  * Additional flags for protection attributes
  */
 #define PAGE_WRITETHROUGH                   (1024)
-#define PAGE_SYSTEM                         (2048)
 
 #define MC_USER                             (0)
 #define MC_SYSTEM                           (1)
@@ -1239,23 +1237,9 @@ MmGetSavedSwapEntryPage(PFN_NUMBER Page);
 
 VOID
 NTAPI
-MmSetCleanPage(
-    struct _EPROCESS *Process,
-    PVOID Address
-);
-
-VOID
-NTAPI
 MmSetDirtyBit(PEPROCESS Process, PVOID Address, BOOLEAN Bit);
 #define MmSetCleanPage(__P, __A) MmSetDirtyBit(__P, __A, FALSE)
 #define MmSetDirtyPage(__P, __A) MmSetDirtyBit(__P, __A, TRUE)
-
-VOID
-NTAPI
-MmDeletePageTable(
-    struct _EPROCESS *Process,
-    PVOID Address
-);
 
 PFN_NUMBER
 NTAPI
